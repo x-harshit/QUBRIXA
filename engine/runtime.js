@@ -513,3 +513,518 @@ export function createCartRunner({
     },
     circb(x, y, r, c) {
       stats.drawCalls++;
+      const col = checkColor(c);
+      const cx = (x | 0) - camX;
+      const cy = (y | 0) - camY;
+      const ir = r | 0;
+      if (ir < 0) return;
+      let dx = ir;
+      let dy = 0;
+      let err = 1 - dx;
+      while (dx >= dy) {
+        rawPset(cx + dx, cy + dy, col);
+        rawPset(cx + dy, cy + dx, col);
+        rawPset(cx - dy, cy + dx, col);
+        rawPset(cx - dx, cy + dy, col);
+        rawPset(cx - dx, cy - dy, col);
+        rawPset(cx - dy, cy - dx, col);
+        rawPset(cx + dy, cy - dx, col);
+        rawPset(cx + dx, cy - dy, col);
+        dy++;
+        if (err < 0) {
+          err += 2 * dy + 1;
+        } else {
+          dx--;
+          err += 2 * (dy - dx + 1);
+        }
+      }
+    },
+    oval(x, y, rx, ry, c) {
+      stats.drawCalls++;
+      const col = checkColor(c);
+      const cx = (x | 0) - camX;
+      const cy = (y | 0) - camY;
+      const irx = rx | 0;
+      const iry = ry | 0;
+      if (irx < 0 || iry < 0) return;
+      if (irx === 0 || iry === 0) {
+        rawPset(cx, cy, col);
+        return;
+      }
+      const rx2 = irx * irx;
+      const ry2 = iry * iry;
+      const limit = rx2 * ry2;
+      for (let dy = -iry; dy <= iry; dy++) {
+        const dyTerm = dy * dy * rx2;
+        for (let dx = -irx; dx <= irx; dx++) {
+          if (dx * dx * ry2 + dyTerm <= limit) {
+            rawPset(cx + dx, cy + dy, col);
+          }
+        }
+      }
+    },
+    ovalb(x, y, rx, ry, c) {
+      stats.drawCalls++;
+      const col = checkColor(c);
+      const cx = (x | 0) - camX;
+      const cy = (y | 0) - camY;
+      const irx = rx | 0;
+      const iry = ry | 0;
+      if (irx < 0 || iry < 0) return;
+      if (irx === 0 || iry === 0) {
+        rawPset(cx, cy, col);
+        return;
+      }
+      const rx2 = irx * irx;
+      const ry2 = iry * iry;
+      const limit = rx2 * ry2;
+      const inside = (dx, dy) => dx * dx * ry2 + dy * dy * rx2 <= limit;
+      for (let dy = -iry; dy <= iry; dy++) {
+        for (let dx = -irx; dx <= irx; dx++) {
+          if (!inside(dx, dy)) continue;
+          if (!inside(dx - 1, dy) || !inside(dx + 1, dy) || !inside(dx, dy - 1) || !inside(dx, dy + 1)) {
+            rawPset(cx + dx, cy + dy, col);
+          }
+        }
+      }
+    },
+    tri(x0, y0, x1, y1, x2, y2, c) {
+      stats.drawCalls++;
+      const col = checkColor(c);
+      let ax = (x0 | 0) - camX;
+      let ay = (y0 | 0) - camY;
+      let bx = (x1 | 0) - camX;
+      let by = (y1 | 0) - camY;
+      let cx = (x2 | 0) - camX;
+      let cy = (y2 | 0) - camY;
+
+      let area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+      if (area === 0) {
+        this.line(x0, y0, x1, y1, c);
+        this.line(x1, y1, x2, y2, c);
+        return;
+      }
+      if (area < 0) {
+        const tx = bx, ty = by;
+        bx = cx; by = cy;
+        cx = tx; cy = ty;
+        area = -area;
+      }
+
+      const minX = Math.max(clipX0, Math.min(ax, bx, cx));
+      const maxX = Math.min(clipX1 - 1, Math.max(ax, bx, cx));
+      const minY = Math.max(clipY0, Math.min(ay, by, cy));
+      const maxY = Math.min(clipY1 - 1, Math.max(ay, by, cy));
+
+      for (let py = minY; py <= maxY; py++) {
+        const row = py * W;
+        for (let px = minX; px <= maxX; px++) {
+          const w0 = (bx - ax) * (py - ay) - (by - ay) * (px - ax);
+          const w1 = (cx - bx) * (py - by) - (cy - by) * (px - bx);
+          const w2 = (ax - cx) * (py - cy) - (ay - cy) * (px - cx);
+          if (w0 >= 0 && w1 >= 0 && w2 >= 0) {
+            fb[row + px] = col;
+          }
+        }
+      }
+    },
+    trifill(x0, y0, x1, y1, x2, y2, c) {
+      this.tri(x0, y0, x1, y1, x2, y2, c);
+    },
+    trib(x0, y0, x1, y1, x2, y2, c) {
+      this.line(x0, y0, x1, y1, c);
+      this.line(x1, y1, x2, y2, c);
+      this.line(x2, y2, x0, y0, c);
+    },
+    line(x0, y0, x1, y1, c) {
+      stats.drawCalls++;
+      const col = checkColor(c);
+      let ix0 = (x0 | 0) - camX;
+      let iy0 = (y0 | 0) - camY;
+      const ix1 = (x1 | 0) - camX;
+      const iy1 = (y1 | 0) - camY;
+      const dx = Math.abs(ix1 - ix0);
+      const sx = ix0 < ix1 ? 1 : -1;
+      const dy = -Math.abs(iy1 - iy0);
+      const sy = iy0 < iy1 ? 1 : -1;
+      let err = dx + dy;
+      for (let steps = 0; steps < 1024; steps++) {
+        rawPset(ix0, iy0, col);
+        if (ix0 === ix1 && iy0 === iy1) break;
+        const e2 = 2 * err;
+        if (e2 >= dy) { err += dy; ix0 += sx; }
+        if (e2 <= dx) { err += dx; iy0 += sy; }
+      }
+    },
+    spr(s, x, y, opts) {
+      if (!s) return;
+      const spriteObj = s._pixels ? s : (typeof s === "string" || Array.isArray(s) ? parseRawSpriteGrid(s) : null);
+      if (!spriteObj || !spriteObj._pixels) return;
+      stats.sprCalls++;
+      stats.drawCalls++;
+
+      const isBoolOpts = typeof opts === "boolean";
+      const flipX = isBoolOpts ? opts : Boolean(opts && opts.flipX);
+      const flipY = !isBoolOpts && Boolean(opts && opts.flipY);
+      const rawScale = (!isBoolOpts && opts && opts.scale) ? (opts.scale | 0) : 1;
+      const scale = (rawScale >= 1 && rawScale <= 4) ? rawScale : 1;
+      const hasFlash = !isBoolOpts && opts && opts.flash !== undefined && opts.flash !== false && opts.flash !== null;
+      const flashColor = hasFlash ? checkColor(opts.flash === true ? 7 : opts.flash) : -1;
+      const hasOutline = !isBoolOpts && opts && opts.outline !== undefined && opts.outline !== false && opts.outline !== null;
+      const outlineColor = hasOutline ? checkColor(opts.outline === true ? 16 : opts.outline) : -1;
+
+      const ox = (x | 0) - camX;
+      const oy = (y | 0) - camY;
+      const sw = spriteObj.w;
+      const sh = spriteObj.h;
+      const data = spriteObj._pixels;
+      const isRaw = Boolean(spriteObj._raw);
+
+      if (outlineColor >= 0) {
+        for (let sy = 0; sy < sh; sy++) {
+          const srcY = flipY ? (sh - 1 - sy) : sy;
+          for (let sx = 0; sx < sw; sx++) {
+            const srcX = flipX ? (sw - 1 - sx) : sx;
+            const rawCol = data[srcY * sw + srcX];
+            if (isRaw ? rawCol < 0 : rawCol === 0) continue;
+            const px0 = ox + sx * scale;
+            const py0 = oy + sy * scale;
+            for (let d = 0; d < scale; d++) {
+              rawPset(px0 + d, py0 - 1, outlineColor);
+              rawPset(px0 + d, py0 + scale, outlineColor);
+              rawPset(px0 - 1, py0 + d, outlineColor);
+              rawPset(px0 + scale, py0 + d, outlineColor);
+            }
+          }
+        }
+      }
+
+      for (let sy = 0; sy < sh; sy++) {
+        const srcY = flipY ? (sh - 1 - sy) : sy;
+        for (let sx = 0; sx < sw; sx++) {
+          const srcX = flipX ? (sw - 1 - sx) : sx;
+          const rawCol = data[srcY * sw + srcX];
+          if (isRaw ? rawCol < 0 : rawCol === 0) continue;
+          const col = flashColor >= 0 ? flashColor : (palMap ? palMap[rawCol & 31] : (rawCol & 31));
+          if (scale === 1) {
+            rawPset(ox + sx, oy + sy, col);
+          } else {
+            for (let dy = 0; dy < scale; dy++) {
+              for (let dx = 0; dx < scale; dx++) {
+                rawPset(ox + sx * scale + dx, oy + sy * scale + dy, col);
+              }
+            }
+          }
+        }
+      }
+    },
+    text(str, x, y, c = 7, opts) {
+      const col = checkColor(c);
+      const s = String(str ?? "");
+      if (s.length > 40) {
+        violations.textTooLong = true;
+      }
+      const clipped = s.slice(0, 80).toUpperCase();
+      const rawScale = (opts && opts.scale) ? (opts.scale | 0) : 1;
+      const scale = (rawScale >= 1 && rawScale <= 3) ? rawScale : 1;
+      const align = (opts && opts.align) || "left";
+      const charAdvance = 4 * scale;
+      const totalW = clipped.length > 0 ? clipped.length * charAdvance - scale : 0;
+      let ox = (x | 0) - camX;
+      const oy = (y | 0) - camY;
+      if (align === "center") ox -= (totalW / 2) | 0;
+      else if (align === "right") ox -= totalW;
+
+      const drawSpan = (offX, offY, drawCol) => {
+        for (let n = 0; n < clipped.length; n++) {
+          const ch = clipped[n];
+          const glyph = FONT_3X5[ch] || FONT_3X5[ch.toLowerCase()] || FONT_3X5[" "];
+          const cx = ox + n * charAdvance + offX;
+          const cy = oy + offY;
+          for (let i = 0; i < 15; i++) {
+            if (glyph[i] === "1") {
+              const gx = i % 3;
+              const gy = (i / 3) | 0;
+              if (scale === 1) {
+                rawPset(cx + gx, cy + gy, drawCol);
+              } else {
+                for (let dy = 0; dy < scale; dy++) {
+                  for (let dx = 0; dx < scale; dx++) {
+                    rawPset(cx + gx * scale + dx, cy + gy * scale + dy, drawCol);
+                  }
+                }
+              }
+            }
+          }
+        }
+      };
+
+      if (opts && opts.outline !== undefined && opts.outline !== false && opts.outline !== null) {
+        const outCol = checkColor(opts.outline === true ? 16 : opts.outline);
+        drawSpan(-1, 0, outCol);
+        drawSpan(1, 0, outCol);
+        drawSpan(0, -1, outCol);
+        drawSpan(0, 1, outCol);
+      }
+      if (opts && opts.shadow !== undefined && opts.shadow !== false && opts.shadow !== null) {
+        const shCol = checkColor(opts.shadow === true ? 16 : opts.shadow);
+        drawSpan(1, 1, shCol);
+      }
+      drawSpan(0, 0, col);
+    },
+    print(str, x, y, c = 7, opts) {
+      this.text(str, x, y, c, opts);
+    },
+    dither(x, y, w, h, c1, yCol2, level) {
+      const col1 = checkColor(c1);
+      const col2 = checkColor(yCol2);
+      const lvl = Math.max(0, Math.min(4, level | 0));
+      const threshold = lvl * 4; // 0 -> 0, 1 -> 4, 2 -> 8, 3 -> 12, 4 -> 16
+      const x0 = Math.max(clipX0, (x | 0) - camX);
+      const y0 = Math.max(clipY0, (y | 0) - camY);
+      const x1 = Math.min(clipX1, (x | 0) - camX + (w | 0));
+      const y1 = Math.min(clipY1, (y | 0) - camY + (h | 0));
+      for (let py = y0; py < y1; py++) {
+        const row = py * W;
+        const by = (py & 3) * 4;
+        for (let px = x0; px < x1; px++) {
+          const bval = BAYER_4X4[by + (px & 3)];
+          fb[row + px] = bval < threshold ? col2 : col1;
+        }
+      }
+    },
+    starfield(scrollX = 0, scrollY = 0, count = 28, c1 = 6, c2 = 7) {
+      const col1 = checkColor(c1);
+      const col2 = checkColor(c2);
+      const n = Math.max(0, Math.min(160, count | 0));
+      const sx = Number(scrollX) || 0;
+      const sy = Number(scrollY) || 0;
+      for (let i = 0; i < n; i++) {
+        const h1 = Math.imul(i + 1, 2654435761) >>> 0;
+        const h2 = Math.imul(i + 1, 2246822519) >>> 0;
+        const layer = (i % 3) + 1;
+        const speed = layer * 0.45;
+        const px = (((h1 % W) - ((sx * speed) | 0)) % W + W) % W;
+        const py = ((((h2 >>> 8) % (H - 22)) - ((sy * speed) | 0)) % (H - 22) + (H - 22)) % (H - 22) + 20;
+        rawPset(px, py, layer === 1 ? col1 : col2);
+      }
+    },
+    bar(x, y, w, h, pct, fgCol = 11, bgCol = 16, borderCol) {
+      const rw = Math.max(1, w | 0);
+      const rh = Math.max(1, h | 0);
+      const p = Math.max(0, Math.min(1, Number(pct) || 0));
+      this.rect(x, y, rw, rh, bgCol);
+      if (borderCol !== undefined && borderCol !== null && borderCol !== false) {
+        this.rectb(x, y, rw, rh, borderCol === true ? 7 : borderCol);
+        const innerW = Math.max(0, rw - 2);
+        const fillW = Math.round(innerW * p);
+        if (fillW > 0 && rh > 2) {
+          this.rect(x + 1, y + 1, fillW, rh - 2, fgCol);
+        }
+      } else {
+        const fillW = Math.round(rw * p);
+        if (fillW > 0) {
+          this.rect(x, y, fillW, rh, fgCol);
+        }
+      }
+    },
+    camera(x = 0, y = 0) {
+      camX = x | 0;
+      camY = y | 0;
+    },
+    cam(x = 0, y = 0) {
+      this.camera(x, y);
+    },
+    pal(c0, c1) {
+      if (c0 === undefined) {
+        palMap = null;
+        return;
+      }
+      if (!palMap) {
+        palMap = new Uint8Array(32);
+        for (let i = 0; i < 32; i++) palMap[i] = i;
+      }
+      palMap[c0 & 31] = c1 & 31;
+    },
+    resetPal() {
+      palMap = null;
+    },
+    vibePalette() {
+      const ep = card?.engine_palette || { bg: 2, fg: 25, accent1: 9, accent2: 10, ui: 7 };
+      return {
+        bg: ep.bg,
+        fg: ep.fg,
+        primary: ep.accent1,
+        secondary: ep.accent2,
+        accent: ep.accent1,
+        accent1: ep.accent1,
+        accent2: ep.accent2,
+        ui: ep.ui,
+        hazard: 8,
+      };
+    },
+    fx() {
+      drawEngineFx();
+    },
+  };
+
+  const engine = {
+    W,
+    H,
+    get time() {
+      return frameCount / 60;
+    },
+    get frame() {
+      return frameCount;
+    },
+    rng() {
+      return rngFn();
+    },
+    rngInt(min, maxIncl) {
+      const lo = Math.ceil(min);
+      const hi = Math.floor(maxIncl);
+      if (hi <= lo) return lo;
+      return lo + Math.floor(rngFn() * (hi - lo + 1));
+    },
+    rngFloat(min = 0, max = 1) {
+      return min + rngFn() * (max - min);
+    },
+    rngChoice(arr) {
+      if (!Array.isArray(arr) || arr.length === 0) return undefined;
+      return arr[this.rngInt(0, arr.length - 1)];
+    },
+    pick(arr) {
+      return this.rngChoice(arr);
+    },
+    chance(p = 0.5) {
+      return rngFn() < p;
+    },
+    clamp(v, lo = 0, hi = 1) {
+      return Math.max(lo, Math.min(hi, v));
+    },
+    lerp(a, b, t) {
+      return a + (b - a) * t;
+    },
+    dist(x1, y1, x2, y2) {
+      return Math.hypot(x2 - x1, y2 - y1);
+    },
+    angle(x1, y1, x2, y2) {
+      return Math.atan2(y2 - y1, x2 - x1);
+    },
+    aabb(ax, ay, aw, ah, bx, by, bw, bh) {
+      if (typeof ax === "object" && ax !== null && typeof ay === "object" && ay !== null) {
+        const a = ax;
+        const b = ay;
+        return (
+          a.x < b.x + (b.w ?? 8) &&
+          a.x + (a.w ?? 8) > b.x &&
+          a.y < b.y + (b.h ?? 8) &&
+          a.y + (a.h ?? 8) > b.y
+        );
+      }
+      return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
+    },
+    circleHit(ax, ay, ar, bx, by, br) {
+      if (typeof ax === "object" && ax !== null && typeof ay === "object" && ay !== null) {
+        const a = ax;
+        const b = ay;
+        const dx = a.x - b.x;
+        const dy = a.y - b.y;
+        const r = (a.r ?? 4) + (b.r ?? 4);
+        return dx * dx + dy * dy <= r * r;
+      }
+      const dx = ax - bx;
+      const dy = ay - by;
+      const r = ar + br;
+      return dx * dx + dy * dy <= r * r;
+    },
+    btn(k) {
+      const key = BTN_KEY_MAP[typeof k === "string" ? k.toLowerCase() : k];
+      return key ? Boolean(curInput[key]) : false;
+    },
+    btnp(k) {
+      const key = BTN_KEY_MAP[typeof k === "string" ? k.toLowerCase() : k];
+      return key ? Boolean(curPressed[key]) : false;
+    },
+    score(add) {
+      const delta = Number(add) || 0;
+      if (delta !== 0) {
+        scoreVal = Math.max(0, Math.floor(scoreVal + delta));
+        if (scoreVal > bestScore) {
+          bestScore = scoreVal;
+          saveStore.best = bestScore;
+          onSave({ key: "best", value: bestScore });
+        }
+        onScore({ score: scoreVal, lives: livesVal });
+        if (delta >= 25) {
+          hudPulseFrames = 10;
+          this.popup(`+${Math.floor(delta)}`, 36, 22, card?.engine_palette?.accent2 ?? 10, 0.55, true);
+          onFx({ kind: "score", intensity: 0.6 });
+        }
+      }
+    },
+    get scoreValue() {
+      return scoreVal;
+    },
+    collect(amount = 1) {
+      if (mode !== "playing" || paused) return 0;
+      const n = Math.max(0, Math.min(5, Math.floor(Number(amount) || 0)));
+      if (n <= 0) return 0;
+      collectedRun += n;
+      hudPulseFrames = 10;
+      onCollect({ amount: n, totalRun: collectedRun, frame: frameCount });
+      onFx({ kind: "collect", intensity: 0.7 });
+      return collectedRun;
+    },
+    get collectedValue() {
+      return collectedRun;
+    },
+    lives(n) {
+      if (n === undefined) return livesVal;
+      const next = Math.max(0, n | 0);
+      const lost = next < livesVal;
+      if (next !== livesVal) {
+        livesVal = next;
+        onScore({ score: scoreVal, lives: livesVal });
+        if (lost) {
+          onFx({ kind: "hit", intensity: 0.8 });
+        }
+      }
+      return livesVal;
+    },
+    loseLife(n = 1) {
+      const dec = Math.max(1, n | 0);
+      const prev = livesVal;
+      this.lives(livesVal - dec);
+      if (prev === 0) {
+        onFx({ kind: "hit", intensity: 0.8 });
+      }
+      return livesVal;
+    },
+    get livesValue() {
+      return livesVal;
+    },
+    gameOver(reason = "") {
+      if (mode === "gameover") return;
+      mode = "gameover";
+      gameOverReason = String(reason || "").slice(0, 32);
+      if (scoreVal > bestScore) {
+        bestScore = scoreVal;
+        saveStore.best = bestScore;
+        onSave({ key: "best", value: bestScore });
+      }
+      onFx({ kind: "gameover", intensity: 1 });
+      onGameOver({ score: scoreVal, best: bestScore, reason: gameOverReason });
+    },
+    sfx(name, noteOrOpts = 0) {
+      const note =
+        typeof noteOrOpts === "number"
+          ? noteOrOpts
+          : noteOrOpts && typeof noteOrOpts.note === "number"
+            ? noteOrOpts.note
+            : 0;
+      onSfx({ name: String(name), note });
+    },
+    shake(frames = 4, px) {
+      const f = Math.max(0, frames | 0);
+      shakeFrames = f;
