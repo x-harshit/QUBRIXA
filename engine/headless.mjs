@@ -731,3 +731,736 @@ export function createCartRunner({
         }
       }
     },
+    text(str, x, y, c = 7, opts) {
+      const col = checkColor(c);
+      const s = String(str ?? "");
+      if (s.length > 40) {
+        violations.textTooLong = true;
+      }
+      const clipped = s.slice(0, 80).toUpperCase();
+      const rawScale = (opts && opts.scale) ? (opts.scale | 0) : 1;
+      const scale = (rawScale >= 1 && rawScale <= 3) ? rawScale : 1;
+      const align = (opts && opts.align) || "left";
+      const charAdvance = 4 * scale;
+      const totalW = clipped.length > 0 ? clipped.length * charAdvance - scale : 0;
+      let ox = (x | 0) - camX;
+      const oy = (y | 0) - camY;
+      if (align === "center") ox -= (totalW / 2) | 0;
+      else if (align === "right") ox -= totalW;
+
+      const drawSpan = (offX, offY, drawCol) => {
+        for (let n = 0; n < clipped.length; n++) {
+          const ch = clipped[n];
+          const glyph = FONT_3X5[ch] || FONT_3X5[ch.toLowerCase()] || FONT_3X5[" "];
+          const cx = ox + n * charAdvance + offX;
+          const cy = oy + offY;
+          for (let i = 0; i < 15; i++) {
+            if (glyph[i] === "1") {
+              const gx = i % 3;
+              const gy = (i / 3) | 0;
+              if (scale === 1) {
+                rawPset(cx + gx, cy + gy, drawCol);
+              } else {
+                for (let dy = 0; dy < scale; dy++) {
+                  for (let dx = 0; dx < scale; dx++) {
+                    rawPset(cx + gx * scale + dx, cy + gy * scale + dy, drawCol);
+                  }
+                }
+              }
+            }
+          }
+        }
+      };
+
+      if (opts && opts.outline !== undefined && opts.outline !== false && opts.outline !== null) {
+        const outCol = checkColor(opts.outline === true ? 16 : opts.outline);
+        drawSpan(-1, 0, outCol);
+        drawSpan(1, 0, outCol);
+        drawSpan(0, -1, outCol);
+        drawSpan(0, 1, outCol);
+      }
+      if (opts && opts.shadow !== undefined && opts.shadow !== false && opts.shadow !== null) {
+        const shCol = checkColor(opts.shadow === true ? 16 : opts.shadow);
+        drawSpan(1, 1, shCol);
+      }
+      drawSpan(0, 0, col);
+    },
+    print(str, x, y, c = 7, opts) {
+      this.text(str, x, y, c, opts);
+    },
+    dither(x, y, w, h, c1, yCol2, level) {
+      const col1 = checkColor(c1);
+      const col2 = checkColor(yCol2);
+      const lvl = Math.max(0, Math.min(4, level | 0));
+      const threshold = lvl * 4; // 0 -> 0, 1 -> 4, 2 -> 8, 3 -> 12, 4 -> 16
+      const x0 = Math.max(clipX0, (x | 0) - camX);
+      const y0 = Math.max(clipY0, (y | 0) - camY);
+      const x1 = Math.min(clipX1, (x | 0) - camX + (w | 0));
+      const y1 = Math.min(clipY1, (y | 0) - camY + (h | 0));
+      for (let py = y0; py < y1; py++) {
+        const row = py * W;
+        const by = (py & 3) * 4;
+        for (let px = x0; px < x1; px++) {
+          const bval = BAYER_4X4[by + (px & 3)];
+          fb[row + px] = bval < threshold ? col2 : col1;
+        }
+      }
+    },
+    starfield(scrollX = 0, scrollY = 0, count = 28, c1 = 6, c2 = 7) {
+      const col1 = checkColor(c1);
+      const col2 = checkColor(c2);
+      const n = Math.max(0, Math.min(160, count | 0));
+      const sx = Number(scrollX) || 0;
+      const sy = Number(scrollY) || 0;
+      for (let i = 0; i < n; i++) {
+        const h1 = Math.imul(i + 1, 2654435761) >>> 0;
+        const h2 = Math.imul(i + 1, 2246822519) >>> 0;
+        const layer = (i % 3) + 1;
+        const speed = layer * 0.45;
+        const px = (((h1 % W) - ((sx * speed) | 0)) % W + W) % W;
+        const py = ((((h2 >>> 8) % (H - 22)) - ((sy * speed) | 0)) % (H - 22) + (H - 22)) % (H - 22) + 20;
+        rawPset(px, py, layer === 1 ? col1 : col2);
+      }
+    },
+    bar(x, y, w, h, pct, fgCol = 11, bgCol = 16, borderCol) {
+      const rw = Math.max(1, w | 0);
+      const rh = Math.max(1, h | 0);
+      const p = Math.max(0, Math.min(1, Number(pct) || 0));
+      this.rect(x, y, rw, rh, bgCol);
+      if (borderCol !== undefined && borderCol !== null && borderCol !== false) {
+        this.rectb(x, y, rw, rh, borderCol === true ? 7 : borderCol);
+        const innerW = Math.max(0, rw - 2);
+        const fillW = Math.round(innerW * p);
+        if (fillW > 0 && rh > 2) {
+          this.rect(x + 1, y + 1, fillW, rh - 2, fgCol);
+        }
+      } else {
+        const fillW = Math.round(rw * p);
+        if (fillW > 0) {
+          this.rect(x, y, fillW, rh, fgCol);
+        }
+      }
+    },
+    camera(x = 0, y = 0) {
+      camX = x | 0;
+      camY = y | 0;
+    },
+    cam(x = 0, y = 0) {
+      this.camera(x, y);
+    },
+    pal(c0, c1) {
+      if (c0 === undefined) {
+        palMap = null;
+        return;
+      }
+      if (!palMap) {
+        palMap = new Uint8Array(32);
+        for (let i = 0; i < 32; i++) palMap[i] = i;
+      }
+      palMap[c0 & 31] = c1 & 31;
+    },
+    resetPal() {
+      palMap = null;
+    },
+    vibePalette() {
+      const ep = card?.engine_palette || { bg: 2, fg: 25, accent1: 9, accent2: 10, ui: 7 };
+      return {
+        bg: ep.bg,
+        fg: ep.fg,
+        primary: ep.accent1,
+        secondary: ep.accent2,
+        accent: ep.accent1,
+        accent1: ep.accent1,
+        accent2: ep.accent2,
+        ui: ep.ui,
+        hazard: 8,
+      };
+    },
+    fx() {
+      drawEngineFx();
+    },
+  };
+
+  const engine = {
+    W,
+    H,
+    get time() {
+      return frameCount / 60;
+    },
+    get frame() {
+      return frameCount;
+    },
+    rng() {
+      return rngFn();
+    },
+    rngInt(min, maxIncl) {
+      const lo = Math.ceil(min);
+      const hi = Math.floor(maxIncl);
+      if (hi <= lo) return lo;
+      return lo + Math.floor(rngFn() * (hi - lo + 1));
+    },
+    rngFloat(min = 0, max = 1) {
+      return min + rngFn() * (max - min);
+    },
+    rngChoice(arr) {
+      if (!Array.isArray(arr) || arr.length === 0) return undefined;
+      return arr[this.rngInt(0, arr.length - 1)];
+    },
+    pick(arr) {
+      return this.rngChoice(arr);
+    },
+    chance(p = 0.5) {
+      return rngFn() < p;
+    },
+    clamp(v, lo = 0, hi = 1) {
+      return Math.max(lo, Math.min(hi, v));
+    },
+    lerp(a, b, t) {
+      return a + (b - a) * t;
+    },
+    dist(x1, y1, x2, y2) {
+      return Math.hypot(x2 - x1, y2 - y1);
+    },
+    angle(x1, y1, x2, y2) {
+      return Math.atan2(y2 - y1, x2 - x1);
+    },
+    aabb(ax, ay, aw, ah, bx, by, bw, bh) {
+      if (typeof ax === "object" && ax !== null && typeof ay === "object" && ay !== null) {
+        const a = ax;
+        const b = ay;
+        return (
+          a.x < b.x + (b.w ?? 8) &&
+          a.x + (a.w ?? 8) > b.x &&
+          a.y < b.y + (b.h ?? 8) &&
+          a.y + (a.h ?? 8) > b.y
+        );
+      }
+      return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
+    },
+    circleHit(ax, ay, ar, bx, by, br) {
+      if (typeof ax === "object" && ax !== null && typeof ay === "object" && ay !== null) {
+        const a = ax;
+        const b = ay;
+        const dx = a.x - b.x;
+        const dy = a.y - b.y;
+        const r = (a.r ?? 4) + (b.r ?? 4);
+        return dx * dx + dy * dy <= r * r;
+      }
+      const dx = ax - bx;
+      const dy = ay - by;
+      const r = ar + br;
+      return dx * dx + dy * dy <= r * r;
+    },
+    btn(k) {
+      const key = BTN_KEY_MAP[typeof k === "string" ? k.toLowerCase() : k];
+      return key ? Boolean(curInput[key]) : false;
+    },
+    btnp(k) {
+      const key = BTN_KEY_MAP[typeof k === "string" ? k.toLowerCase() : k];
+      return key ? Boolean(curPressed[key]) : false;
+    },
+    score(add) {
+      const delta = Number(add) || 0;
+      if (delta !== 0) {
+        scoreVal = Math.max(0, Math.floor(scoreVal + delta));
+        if (scoreVal > bestScore) {
+          bestScore = scoreVal;
+          saveStore.best = bestScore;
+          onSave({ key: "best", value: bestScore });
+        }
+        onScore({ score: scoreVal, lives: livesVal });
+        if (delta >= 25) {
+          hudPulseFrames = 10;
+          this.popup(`+${Math.floor(delta)}`, 36, 22, card?.engine_palette?.accent2 ?? 10, 0.55, true);
+          onFx({ kind: "score", intensity: 0.6 });
+        }
+      }
+    },
+    get scoreValue() {
+      return scoreVal;
+    },
+    collect(amount = 1) {
+      if (mode !== "playing" || paused) return 0;
+      const n = Math.max(0, Math.min(5, Math.floor(Number(amount) || 0)));
+      if (n <= 0) return 0;
+      collectedRun += n;
+      hudPulseFrames = 10;
+      onCollect({ amount: n, totalRun: collectedRun, frame: frameCount });
+      onFx({ kind: "collect", intensity: 0.7 });
+      return collectedRun;
+    },
+    get collectedValue() {
+      return collectedRun;
+    },
+    lives(n) {
+      if (n === undefined) return livesVal;
+      const next = Math.max(0, n | 0);
+      const lost = next < livesVal;
+      if (next !== livesVal) {
+        livesVal = next;
+        onScore({ score: scoreVal, lives: livesVal });
+        if (lost) {
+          onFx({ kind: "hit", intensity: 0.8 });
+        }
+      }
+      return livesVal;
+    },
+    loseLife(n = 1) {
+      const dec = Math.max(1, n | 0);
+      const prev = livesVal;
+      this.lives(livesVal - dec);
+      if (prev === 0) {
+        onFx({ kind: "hit", intensity: 0.8 });
+      }
+      return livesVal;
+    },
+    get livesValue() {
+      return livesVal;
+    },
+    gameOver(reason = "") {
+      if (mode === "gameover") return;
+      mode = "gameover";
+      gameOverReason = String(reason || "").slice(0, 32);
+      if (scoreVal > bestScore) {
+        bestScore = scoreVal;
+        saveStore.best = bestScore;
+        onSave({ key: "best", value: bestScore });
+      }
+      onFx({ kind: "gameover", intensity: 1 });
+      onGameOver({ score: scoreVal, best: bestScore, reason: gameOverReason });
+    },
+    sfx(name, noteOrOpts = 0) {
+      const note =
+        typeof noteOrOpts === "number"
+          ? noteOrOpts
+          : noteOrOpts && typeof noteOrOpts.note === "number"
+            ? noteOrOpts.note
+            : 0;
+      onSfx({ name: String(name), note });
+    },
+    shake(frames = 4, px) {
+      const f = Math.max(0, frames | 0);
+      shakeFrames = f;
+      const defaultPx = f >= 10 ? 3 : f >= 5 ? 2 : 1;
+      shakePx = Math.max(1, (px !== undefined ? px : defaultPx) | 0);
+      if (f > 0) {
+        onFx({ kind: "shake", intensity: Math.min(1, f / 10) });
+      }
+    },
+    burst(x, y, opts = {}) {
+      const count = Math.max(1, Math.min(48, (opts.count ?? 8) | 0));
+      const speed = Number(opts.speed ?? 75);
+      const life = Math.max(0.08, Number(opts.life ?? 0.35));
+      const gravity = Number(opts.gravity ?? 110);
+      const size = Math.max(1, Math.min(4, (opts.size ?? 2) | 0));
+      const colorList = Array.isArray(opts.colors)
+        ? opts.colors
+        : Array.isArray(opts.color)
+          ? opts.color
+          : null;
+      const baseCol = colorList ? 10 : checkColor(opts.color ?? 10);
+
+      for (let i = 0; i < count; i++) {
+        const ang = (i / count) * Math.PI * 2 + (fxRngFn() - 0.5) * 0.85;
+        const spd = speed * (0.45 + fxRngFn() * 0.75);
+        const col = colorList && colorList.length > 0
+          ? checkColor(colorList[i % colorList.length])
+          : baseCol;
+        const maxLife = life * (0.75 + fxRngFn() * 0.4);
+        particles.push({
+          x: Number(x) || 0,
+          y: Number(y) || 0,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - (gravity > 0 ? speed * 0.18 : 0),
+          gravity,
+          life: maxLife,
+          maxLife,
+          size,
+          c: col,
+        });
+      }
+      while (particles.length > 192) {
+        particles.shift();
+      }
+    },
+    particles(x, y, opts) {
+      this.burst(x, y, opts);
+    },
+    popup(str, x, y, c = 10, life = 0.65, screenSpace = false) {
+      const dur = Math.max(0.15, Number(life) || 0.65);
+      popups.push({
+        str: String(str ?? "").slice(0, 24),
+        x: Number(x) || 0,
+        y: Number(y) || 0,
+        vy: -22,
+        c: checkColor(c),
+        life: dur,
+        maxLife: dur,
+        screenSpace: Boolean(screenSpace),
+      });
+      while (popups.length > 32) {
+        popups.shift();
+      }
+    },
+    floatText(str, x, y, c = 10, life = 0.65) {
+      this.popup(str, x, y, c, life);
+    },
+    flash(frames = 4, c = 7) {
+      flashFrames = Math.max(0, frames | 0);
+      flashMaxFrames = Math.max(1, flashFrames);
+      flashCol = checkColor(c);
+    },
+    hitstop(frames = 3) {
+      hitstopFrames = Math.max(hitstopFrames, Math.min(15, Math.max(0, frames | 0)));
+    },
+    freeze(frames = 3) {
+      this.hitstop(frames);
+    },
+    hud(g = gfx) {
+      const targetGfx = g || gfx;
+      const prevCamX = camX;
+      const prevCamY = camY;
+      const prevClipX0 = clipX0, prevClipY0 = clipY0, prevClipX1 = clipX1, prevClipY1 = clipY1;
+      const prevPalMap = palMap;
+      camX = 0;
+      camY = 0;
+      clipX0 = 0; clipY0 = 0; clipX1 = W; clipY1 = H;
+      palMap = null;
+
+      const uiCol = checkColor(card?.engine_palette?.ui ?? 7);
+      const accentCol = checkColor(card?.engine_palette?.accent1 ?? 9);
+      const scoreCol = hudPulseFrames > 0 ? accentCol : uiCol;
+
+      targetGfx.rect(8, 9, W - 16, 9, 16);
+      targetGfx.line(8, 18, W - 9, 18, uiCol);
+
+      const scoreStr = "SCORE " + String(scoreVal).padStart(5, "0");
+      targetGfx.text(scoreStr, 13, 12, 0, { scale: 1, align: "left" });
+      targetGfx.text(scoreStr, 12, 11, scoreCol, { scale: 1, align: "left" });
+
+      if (card?.collectible) {
+        const colName = String(card.collectible).slice(0, 10).toUpperCase();
+        targetGfx.text(colName, 161, 12, 0, { scale: 1, align: "center" });
+        targetGfx.text(colName, 160, 11, accentCol, { scale: 1, align: "center" });
+      }
+
+      if (livesVal > 0) {
+        if (livesVal <= 5) {
+          for (let i = 0; i < livesVal; i++) {
+            const hx = W - 12 - (i + 1) * 6 + 1;
+            const hy = 11;
+            for (let py = 0; py < 5; py++) {
+              for (let px = 0; px < 5; px++) {
+                if (HEART_5X5[py * 5 + px]) {
+                  rawPset(hx + px + 1, hy + py + 1, 0);
+                }
+              }
+            }
+            for (let py = 0; py < 5; py++) {
+              for (let px = 0; px < 5; px++) {
+                if (HEART_5X5[py * 5 + px]) {
+                  rawPset(hx + px, hy + py, accentCol);
+                }
+              }
+            }
+          }
+        } else {
+          const hearts = `♥x${livesVal}`;
+          targetGfx.text(hearts, W - 11, 12, 0, { scale: 1, align: "right" });
+          targetGfx.text(hearts, W - 12, 11, accentCol, { scale: 1, align: "right" });
+        }
+      }
+
+      camX = prevCamX;
+      camY = prevCamY;
+      clipX0 = prevClipX0; clipY0 = prevClipY0; clipX1 = prevClipX1; clipY1 = prevClipY1;
+      palMap = prevPalMap;
+    },
+    sprite(art, paletteMap = {}) {
+      if (typeof art !== "string" && !Array.isArray(art)) {
+        throw new Error("engine.sprite(art): art must be a string or string[]");
+      }
+      const rawLines = (Array.isArray(art) ? art : art.split(/\r?\n/))
+        .map((l) => String(l ?? "").trim())
+        .filter((l) => l.length > 0);
+      if (rawLines.length === 0) {
+        throw new Error("engine.sprite(art): sprite has no non-empty rows");
+      }
+      const h = rawLines.length;
+      let w = 0;
+      for (let i = 0; i < h; i++) {
+        if (rawLines[i].length > w) w = rawLines[i].length;
+      }
+      if (w > 64 || h > 64) {
+        throw new Error(`engine.sprite(art): sprite ${w}x${h} exceeds max 64x64`);
+      }
+      const pixels = new Uint8Array(w * h);
+      for (let y = 0; y < h; y++) {
+        const row = rawLines[y].padEnd(w, ".");
+        for (let x = 0; x < w; x++) {
+          const ch = row[x];
+          if (ch === "." || ch === " ") {
+            pixels[y * w + x] = 0;
+          } else if (Object.prototype.hasOwnProperty.call(paletteMap, ch)) {
+            pixels[y * w + x] = checkColor(paletteMap[ch]);
+          } else if (Object.prototype.hasOwnProperty.call(DEFAULT_SPRITE_MAP, ch)) {
+            pixels[y * w + x] = DEFAULT_SPRITE_MAP[ch];
+          } else {
+            pixels[y * w + x] = 0;
+          }
+        }
+      }
+      return Object.freeze({ w, h, _pixels: pixels });
+    },
+    save: {
+      get(key) {
+        const v = saveStore[key];
+        return typeof v === "number" ? v : undefined;
+      },
+      set(key, v) {
+        if (typeof v === "number" && Number.isFinite(v)) {
+          saveStore[key] = v;
+          onSave({ key: String(key), value: v });
+        }
+      },
+    },
+  };
+
+  // Cross-bridge engine <-> gfx methods so LLM calls to either object never fail
+  for (const k of [
+    "cls", "pset", "pix", "pget", "clip", "rect", "rectfill", "rectb",
+    "rrect", "rrectb", "circ", "circfill", "circb", "oval", "ovalb",
+    "tri", "trifill", "trib", "line", "spr", "text", "print", "dither",
+    "starfield", "bar", "camera", "cam", "pal", "resetPal", "vibePalette", "fx",
+  ]) {
+    if (!(k in engine)) {
+      engine[k] = (...args) => gfx[k](...args);
+    }
+  }
+  for (const k of [
+    "hud", "shake", "sfx", "burst", "particles", "popup", "floatText",
+    "flash", "hitstop", "freeze", "rng", "rngInt", "rngFloat", "rngChoice",
+    "pick", "chance", "clamp", "lerp", "dist", "angle", "aabb", "circleHit",
+    "btn", "btnp", "score", "collect", "lives", "loseLife", "gameOver", "sprite",
+  ]) {
+    if (!(k in gfx)) {
+      gfx[k] = (...args) => engine[k](...args);
+    }
+  }
+
+  function startNewRound() {
+    frameCount = 0;
+    scoreVal = 0;
+    collectedRun = 0;
+    livesVal = 3;
+    shakeFrames = 0;
+    shakePx = 0;
+    flashFrames = 0;
+    hitstopFrames = 0;
+    hudPulseFrames = 0;
+    particles = [];
+    popups = [];
+    camX = 0;
+    camY = 0;
+    clipX0 = 0; clipY0 = 0; clipX1 = W; clipY1 = H;
+    palMap = null;
+    gameOverReason = "";
+    rngFn = createMulberry32(currentSeed);
+    fxRngFn = createMulberry32((currentSeed ^ 0xA5A5A5A5) >>> 0);
+    mode = "playing";
+    try {
+      gameInstance = createFn(engine, card, gfx);
+      if (!gameInstance || typeof gameInstance.update !== "function") {
+        throw new Error("create(engine, card) must return { update(dt, input), draw(g) }");
+      }
+      onScore({ score: scoreVal, lives: livesVal });
+    } catch (err) {
+      violations.exceptions.push({ phase: "load", message: err?.message || String(err), stack: err?.stack });
+      onError({ phase: "load", message: err?.message || String(err), stack: err?.stack });
+    }
+  }
+
+  function drawTitleScreen() {
+    const P = card?.engine_palette || { bg: 2, fg: 25, accent1: 9, accent2: 10, ui: 7 };
+    camX = 0;
+    camY = 0;
+    clipX0 = 0; clipY0 = 0; clipX1 = W; clipY1 = H;
+    palMap = null;
+    gfx.dither(0, 0, W, H, P.bg, 17, 1);
+    gfx.rectb(12, 12, W - 24, H - 24, P.accent1);
+    gfx.rectb(14, 14, W - 28, H - 28, P.fg);
+    const title = String(card?.title || "QUBRIXA").slice(0, 24);
+    gfx.text(title, W / 2 + 1, 55, 16, { scale: 2, align: "center" });
+    gfx.text(title, W / 2, 54, P.accent2, { scale: 2, align: "center" });
+    const tagline = String(card?.tagline || "").slice(0, 36);
+    if (tagline) {
+      gfx.text(tagline, W / 2, 82, P.ui, { scale: 1, align: "center" });
+    }
+    if (((frameCount / 25) | 0) % 2 === 0) {
+      gfx.text("PRESS START", W / 2, 124, P.accent1, { scale: 2, align: "center" });
+    }
+    if (bestScore > 0) {
+      gfx.text(`BEST ${bestScore}`, W / 2, 160, P.ui, { scale: 1, align: "center" });
+    }
+  }
+
+  function drawGameOverOverlay() {
+    const P = card?.engine_palette || { bg: 2, fg: 25, accent1: 9, accent2: 10, ui: 7 };
+    camX = 0;
+    camY = 0;
+    clipX0 = 0; clipY0 = 0; clipX1 = W; clipY1 = H;
+    palMap = null;
+    gfx.rect(60, 44, 200, 112, 16);
+    gfx.rectb(60, 44, 200, 112, P.accent1);
+    gfx.rectb(62, 46, 196, 108, P.fg);
+    gfx.text("GAME OVER", W / 2, 60, P.accent2, { scale: 2, align: "center" });
+    if (gameOverReason) {
+      gfx.text(gameOverReason.slice(0, 28), W / 2, 80, P.fg, { scale: 1, align: "center" });
+    }
+    gfx.text(`SCORE ${scoreVal}`, W / 2, 98, P.ui, { scale: 1, align: "center" });
+    gfx.text(`BEST  ${bestScore}`, W / 2, 110, P.accent1, { scale: 1, align: "center" });
+    if (((frameCount / 25) | 0) % 2 === 0) {
+      gfx.text("PRESS START", W / 2, 132, P.accent2, { scale: 1, align: "center" });
+    }
+  }
+
+  function drawPauseOverlay() {
+    const P = card?.engine_palette || { bg: 2, fg: 25, accent1: 9, accent2: 10, ui: 7 };
+    camX = 0;
+    camY = 0;
+    clipX0 = 0; clipY0 = 0; clipX1 = W; clipY1 = H;
+    palMap = null;
+    gfx.rect(110, 82, 100, 36, 16);
+    gfx.rectb(110, 82, 100, 36, P.accent2);
+    gfx.text("PAUSED", W / 2, 95, P.ui, { scale: 2, align: "center" });
+  }
+
+  function stepFx(dt) {
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vy += p.gravity * dt;
+      p.life -= dt;
+      if (p.life <= 0) {
+        particles.splice(i, 1);
+      }
+    }
+    for (let i = popups.length - 1; i >= 0; i--) {
+      const pop = popups[i];
+      pop.y += pop.vy * dt;
+      pop.vy *= 0.95;
+      pop.life -= dt;
+      if (pop.life <= 0) {
+        popups.splice(i, 1);
+      }
+    }
+  }
+
+  function stepOneTick(rawInput = {}) {
+    const cur = {
+      left: Boolean(rawInput.left),
+      right: Boolean(rawInput.right),
+      up: Boolean(rawInput.up),
+      down: Boolean(rawInput.down),
+      a: Boolean(rawInput.a),
+      b: Boolean(rawInput.b),
+      start: Boolean(rawInput.start),
+    };
+    const pressed = {
+      left: cur.left && !prevInput.left,
+      right: cur.right && !prevInput.right,
+      up: cur.up && !prevInput.up,
+      down: cur.down && !prevInput.down,
+      a: cur.a && !prevInput.a,
+      b: cur.b && !prevInput.b,
+      start: cur.start && !prevInput.start,
+    };
+    Object.assign(prevInput, cur);
+    Object.assign(curInput, cur);
+    Object.assign(curPressed, pressed);
+
+    if (paused) {
+      return;
+    }
+
+    frameCount++;
+    if (shakeFrames > 0) shakeFrames--;
+    if (flashFrames > 0) flashFrames--;
+    if (hudPulseFrames > 0) hudPulseFrames--;
+
+    if (mode === "title" || mode === "gameover") {
+      if (pressed.start) {
+        startNewRound();
+      }
+      return;
+    }
+
+    stepFx(1 / 60);
+
+    if (hitstopFrames > 0) {
+      hitstopFrames--;
+      return;
+    }
+
+    if (mode === "playing" && gameInstance) {
+      try {
+        gameInstance.update(1 / 60, { ...cur, pressed });
+        if (typeof gameInstance.score === "function") {
+          const extScore = Number(gameInstance.score());
+          if (Number.isFinite(extScore) && extScore > scoreVal) {
+            engine.score(extScore - scoreVal);
+          }
+        }
+      } catch (err) {
+        violations.exceptions.push({ phase: "update", message: err?.message || String(err), stack: err?.stack });
+        onError({ phase: "update", message: err?.message || String(err), stack: err?.stack });
+      }
+    }
+  }
+
+  function renderFrame() {
+    camX = 0;
+    camY = 0;
+    clipX0 = 0;
+    clipY0 = 0;
+    clipX1 = W;
+    clipY1 = H;
+    palMap = null;
+    fxDrawnThisFrame = false;
+
+    if (mode === "title") {
+      drawTitleScreen();
+    } else if (gameInstance) {
+      try {
+        if (typeof gameInstance.draw === "function") {
+          gameInstance.draw(gfx);
+        }
+        drawEngineFx();
+      } catch (err) {
+        violations.exceptions.push({ phase: "draw", message: err?.message || String(err), stack: err?.stack });
+        onError({ phase: "draw", message: err?.message || String(err), stack: err?.stack });
+      }
+      if (mode === "gameover") {
+        drawGameOverOverlay();
+      }
+    }
+    if (paused) {
+      drawPauseOverlay();
+    }
+  }
+
+  function writeRgba(targetUint8Array) {
+    let sx = 0;
+    let sy = 0;
+    if (shakeFrames > 0 && shakePx > 0) {
+      sx = ((frameCount * 7) % (shakePx * 2 + 1)) - shakePx;
+      sy = ((frameCount * 13) % (shakePx * 2 + 1)) - shakePx;
+    }
+    const bgIdx = checkColor(card?.engine_palette?.bg ?? 0);
+    const bgR = PALETTE_RGBA[bgIdx * 4 + 0];
+    const bgG = PALETTE_RGBA[bgIdx * 4 + 1];
+    const bgB = PALETTE_RGBA[bgIdx * 4 + 2];
+
+    for (let y = 0; y < H; y++) {
+      const srcY = y - sy;
