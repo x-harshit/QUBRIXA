@@ -1500,3 +1500,754 @@ export class ArcadeStage {
     trim: string;
     trimGlow?: number;
     body?: string;
+    btn?: string;
+    buttons?: string[];
+  }): void {
+    if (this.matTrim) {
+      this.matTrim.color.set(opts.trim);
+      this.matTrim.emissive.set(opts.trim);
+      const glow =
+        opts.trimGlow !== undefined
+          ? opts.trimGlow
+          : opts.trim === C.dmauve
+            ? 0.3
+            : 0.9;
+      this.baseTrimGlow = glow;
+      this.matTrim.emissiveIntensity = glow;
+    }
+    if (opts.body && this.matCabinetBody) {
+      this.matCabinetBody.color.set(opts.body);
+    }
+    const primaryBtn = opts.buttons?.[0] || opts.btn || C.dorange;
+    const secondaryBtn = opts.buttons?.[1] || opts.btn || primaryBtn;
+    if (this.matButtonsPrimary) {
+      this.matButtonsPrimary.color.set(primaryBtn);
+      this.matButtonsPrimary.emissive.set(primaryBtn);
+    }
+    if (this.matButtonsSecondary) {
+      this.matButtonsSecondary.color.set(secondaryBtn);
+      this.matButtonsSecondary.emissive.set(secondaryBtn);
+    }
+    this.buttonStates.forEach((bState, name) => {
+      const idxMatch = name.match(/button_(\d+)/);
+      const idx = idxMatch ? parseInt(idxMatch[1], 10) : 0;
+      const col =
+        opts.buttons && opts.buttons.length > 0
+          ? opts.buttons[idx % opts.buttons.length]
+          : idx % 2 === 0
+          ? primaryBtn
+          : secondaryBtn;
+      bState.mat.color.set(col);
+      bState.mat.emissive.set(col);
+    });
+    this.joystickState.ballMeshes.forEach((mesh) => {
+      const mat = mesh.material as THREE.MeshStandardMaterial;
+      if (mat && mat.color) {
+        mat.color.set(primaryBtn);
+        mat.emissive?.set(primaryBtn);
+      }
+    });
+  }
+
+  /**
+   * Progressive left -> right marquee wipe with a 2px #FFF1E8 cream leading column
+   *
+   */
+  public wipeMarqueeIn(
+    canvas: HTMLCanvasElement,
+    durationMs = 550
+  ): Promise<void> {
+    if (this.reducedMotion || this.fixedTime !== null || durationMs <= 0) {
+      this.setMarqueeCanvas(canvas);
+      return Promise.resolve();
+    }
+    if (this.activeMarqueeWipe) {
+      this.activeMarqueeWipe.resolve?.();
+      this.activeMarqueeWipe = null;
+    }
+    const fromCopy = mk(
+      this.currentMarqueeCanvas.width,
+      this.currentMarqueeCanvas.height
+    );
+    fromCopy.getContext("2d")!.drawImage(this.currentMarqueeCanvas, 0, 0);
+    return new Promise((resolve) => {
+      this.activeMarqueeWipe = {
+        from: fromCopy,
+        to: canvas,
+        elapsed: 0,
+        duration: durationMs / 1000,
+        resolve,
+      };
+    });
+  }
+
+  /**
+   * Progressive bottom -> up side panel wipe with orange/yellow paint drips
+   *
+   */
+  public wipeSideIn(
+    canvas: HTMLCanvasElement,
+    durationMs = 800
+  ): Promise<void> {
+    if (this.reducedMotion || this.fixedTime !== null || durationMs <= 0) {
+      this.setSideCanvas(canvas);
+      return Promise.resolve();
+    }
+    if (this.activeSideWipe) {
+      this.activeSideWipe.resolve?.();
+      this.activeSideWipe = null;
+    }
+    const fromCopy = mk(
+      this.currentSideCanvas.width,
+      this.currentSideCanvas.height
+    );
+    fromCopy.getContext("2d")!.drawImage(this.currentSideCanvas, 0, 0);
+    return new Promise((resolve) => {
+      this.activeSideWipe = {
+        from: fromCopy,
+        to: canvas,
+        elapsed: 0,
+        duration: durationMs / 1000,
+        resolve,
+      };
+    });
+  }
+
+  /**
+   * Switch transition in 1.1s (<= 1.2s per 04-app-spec.md):
+   * - 0..200ms: CRT collapses to a horizontal line then a dot
+   * - 200..1000ms: Diagonal 4x4 Bayer pixel-dissolve on marquee (288x40) and side (100x202)
+   *   with #FFF1E8 cream and #FFEC27 yellow leading edge; trim colour lerps
+   * - 1000..1100ms: CRT warm-up flash and boots the new game
+   */
+  public startSwitchTransition(
+    toSkin: SwitchSkinInput,
+    onComplete?: () => void
+  ): Promise<void> {
+    this.skinApplySeq += 1;
+    if (this.activeMarqueeWipe) {
+      this.activeMarqueeWipe.resolve?.();
+      this.activeMarqueeWipe = null;
+    }
+    if (this.activeSideWipe) {
+      this.activeSideWipe.resolve?.();
+      this.activeSideWipe = null;
+    }
+    this.lastWipedBannerKey = undefined;
+    this.lastWipedSideKey = undefined;
+    if (this.activeSwitch) {
+      this.activeSwitch.resolve?.();
+      this.activeSwitch = null;
+    }
+    if (this.reducedMotion) {
+      this.setMarqueeCanvas(toSkin.marquee);
+      this.setSideCanvas(toSkin.side);
+      this.setCabinetColors({
+        trim: toSkin.trim,
+        body: toSkin.body,
+        btn: toSkin.btn,
+        buttons: toSkin.buttons,
+      });
+      onComplete?.();
+      return Promise.resolve();
+    }
+
+    const fromMq = mk(288, 40);
+    fromMq.getContext("2d")!.drawImage(this.currentMarqueeCanvas, 0, 0, 288, 40);
+    const fromSd = mk(100, 202);
+    fromSd.getContext("2d")!.drawImage(this.currentSideCanvas, 0, 0, 100, 202);
+
+    const toMqLow = mk(288, 40);
+    toMqLow.getContext("2d")!.drawImage(toSkin.marquee, 0, 0, 288, 40);
+    const toSdLow = mk(100, 202);
+    toSdLow.getContext("2d")!.drawImage(toSkin.side, 0, 0, 100, 202);
+
+    this.currentMarqueeCanvas.width = 288;
+    this.currentMarqueeCanvas.height = 40;
+    this.currentSideCanvas.width = 100;
+    this.currentSideCanvas.height = 202;
+
+    this.attractScreen.setState({
+      mode: "switch",
+      buildMode: false,
+    });
+    this.useAttractScreen(true);
+
+    return new Promise((resolve) => {
+      this.activeSwitch = {
+        fromMq,
+        toMq: toMqLow,
+        fromSd,
+        toSd: toSdLow,
+        fromTrim: this.matTrim.color.clone(),
+        toTrim: new THREE.Color(toSkin.trim),
+        fromBody: this.matCabinetBody.color.clone(),
+        toBody: new THREE.Color(toSkin.body || C.dplum),
+        fromBtn: this.matButtonsPrimary.color.clone(),
+        toBtn: new THREE.Color(
+          toSkin.buttons?.[0] || toSkin.btn || toSkin.trim
+        ),
+        elapsed: 0,
+        duration: 1.1,
+        continuousMock: false,
+        onComplete,
+        resolve,
+      };
+    });
+  }
+
+  private async refreshDefaultSkin(): Promise<void> {
+    if (this.lastCard) {
+      await this.applyCardSkin(this.lastCard);
+      this.hasCustomSkin = false;
+      return;
+    }
+
+    const st = this.attractScreen.getState();
+    const tex = composeProceduralSkin({
+      name: st.name,
+      vibe: this.currentVibe,
+      genre: st.genre || "runner",
+      hero: st.hero,
+      step: st.step || 1,
+    });
+    this.applySkinTextureToMaterials(tex);
+  }
+
+  private applySkinTextureToMaterials(skinTex: THREE.CanvasTexture): void {
+    const regions = (skinTex.userData?.regions ||
+      skinTex.userData) as ComposedRegions | undefined;
+    if (regions) {
+      if (regions.marqueeLow || regions.marquee) {
+        this.setMarqueeCanvas(regions.marqueeLow || regions.marquee);
+      }
+      if (regions.sideLow || regions.side) {
+        this.setSideCanvas(regions.sideLow || regions.side);
+      }
+      if (regions.attract) {
+        this.attractScreen.setAttractImage(regions.attract);
+      }
+      this.setCabinetColors({
+        trim: regions.trim || C.orange,
+        body: regions.body || C.dplum,
+        buttons: regions.buttons,
+      });
+    }
+  }
+
+  /**
+   * Computes desired camera framing per state and aspect ratio
+   * Moves the camera smoothly between menu, play, and switch views.
+   */
+  private computeCameraFraming(
+    mode: StepCameraMode,
+    aspect: number
+  ): {
+    fov: number;
+    pos: THREE.Vector3;
+    target: THREE.Vector3;
+    shiftX: number;
+  } {
+    const mob = aspect < 1;
+    if (mode === "play") {
+      if (mob) {
+        return {
+          fov: 40,
+          pos: new THREE.Vector3(0.0, 1.4, 1.85),
+          target: new THREE.Vector3(0, 1.08, 0.08),
+          shiftX: 0,
+        };
+      }
+      return {
+        fov: 27,
+        pos: new THREE.Vector3(0.04, 1.14, 1.36),
+        target: new THREE.Vector3(0, 1.10, 0.1),
+        shiftX: 0,
+      };
+    }
+
+    if (mode === "uv-left") {
+      return {
+        fov: 30,
+        pos: new THREE.Vector3(-0.95, 1.22, 2.2),
+        target: new THREE.Vector3(0.0, 0.9, 0.0),
+        shiftX: 0,
+      };
+    }
+
+    // create (steps 1..4), build, switch, attract
+    if (mob) {
+      return {
+        fov: 40,
+        pos: new THREE.Vector3(1.1, 1.35, 3.6),
+        target: new THREE.Vector3(0, 0.95, 0),
+        shiftX: 0,
+      };
+    }
+    return {
+      fov: 30,
+      pos: new THREE.Vector3(0.95, 1.22, 2.2),
+      target: new THREE.Vector3(0.0, 0.9, 0.0),
+      shiftX: -0.3,
+    };
+  }
+
+  private applyCameraToThree(): void {
+    this.camera.fov = this.camCurrentFov;
+    this.camera.position.copy(this.camCurrentPos);
+    this.camera.lookAt(this.camCurrentTarget);
+    this.camera.filmOffset =
+      this.camCurrentShiftX *
+      this.camera.getFilmWidth() *
+      Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) *
+      this.camera.aspect;
+    this.camera.updateProjectionMatrix();
+  }
+
+  public setStepCamera(mode: StepCameraMode, immediate = false): void {
+    this.cameraMode = mode;
+    const aspect = this.rw / Math.max(1, this.rh);
+    const desired = this.computeCameraFraming(mode, aspect);
+    this.camDesiredFov = desired.fov;
+    this.camDesiredPos.copy(desired.pos);
+    this.camDesiredTarget.copy(desired.target);
+    this.camDesiredShiftX = desired.shiftX;
+
+    if (immediate || this.reducedMotion || this.fixedTime !== null) {
+      this.camCurrentFov = desired.fov;
+      this.camCurrentPos.copy(desired.pos);
+      this.camCurrentTarget.copy(desired.target);
+      this.camCurrentShiftX = desired.shiftX;
+      this.camVelPos.set(0, 0, 0);
+      this.camVelTarget.set(0, 0, 0);
+      this.camVelFov = 0;
+      this.camVelShiftX = 0;
+      if (this.camera) {
+        this.applyCameraToThree();
+      }
+    }
+  }
+
+  public setVibe(vibe: VibeId): void {
+    this.currentVibe = vibe;
+    this.attractScreen.setState({ vibe, vibeSelected: true });
+    if (!this.hasCustomSkin) {
+      this.refreshDefaultSkin().catch(() => {});
+    }
+  }
+
+  public setPreviewState(state: PreviewState): void {
+    const cur = this.attractScreen.getState();
+    let numericStep = cur.step;
+    let buildMode = state.buildMode ?? cur.buildMode;
+    let mode = cur.mode || "create";
+
+    if (typeof state.step === "number") {
+      numericStep = state.step;
+      buildMode = false;
+      mode = "create";
+    } else if (state.step === "create") {
+      buildMode = false;
+      mode = "create";
+    } else if (state.step === "build") {
+      buildMode = true;
+      mode = "build";
+    } else if (state.step === "play") {
+      buildMode = false;
+      mode = "play";
+    } else if (state.step === "switch") {
+      buildMode = false;
+      mode = "switch";
+    }
+
+    const nextQStep =
+      state.qStep ??
+      (numericStep === 2
+        ? "genre"
+        : numericStep >= 4
+        ? "vibe"
+        : "hero");
+
+    const nextName = state.arcadeName ?? state.name ?? cur.name;
+
+    const prevVibeSelected = cur.vibeSelected;
+    this.attractScreen.setState({
+      step: numericStep,
+      qStep: nextQStep,
+      mode,
+      mockGameKey: state.mockGameKey ?? cur.mockGameKey,
+      name: nextName,
+      genre: state.genre ?? cur.genre,
+      hero: state.hero ?? cur.hero,
+      vibe: state.vibe ?? cur.vibe,
+      vibeSelected:
+        state.vibeSelected ??
+        (state.vibe !== undefined && state.vibe !== null
+          ? true
+          : cur.vibeSelected),
+      buildMode,
+      buildStage: state.buildStage ?? cur.buildStage,
+      buildPct: state.buildProgress ?? state.buildPct ?? cur.buildPct,
+      buildTitle: state.buildTitle ?? cur.buildTitle,
+      heroOffsetX: state.heroOffsetX ?? cur.heroOffsetX,
+      heroJumpY: state.heroJumpY ?? cur.heroJumpY,
+    });
+
+    if (mode === "create") {
+      this.skinApplySeq += 1;
+      this.lastWipedBannerKey = undefined;
+      this.lastWipedSideKey = undefined;
+      const hadCustomSkin = Boolean(this.hasCustomSkin || this.lastCard);
+      this.hasCustomSkin = false;
+      this.lastCard = null;
+      if (hadCustomSkin) {
+        this.refreshDefaultSkin().catch(() => {});
+      }
+    }
+    if (mode === "create" && !this.hasCustomSkin) {
+      this.setMarqueeCanvas(pendingMarquee(nextName));
+    }
+
+    const nextVibeSelected = this.attractScreen.getState().vibeSelected;
+    if (
+      state.vibe &&
+      (state.vibe !== this.currentVibe || (nextVibeSelected && !prevVibeSelected))
+    ) {
+      this.setVibe(state.vibe);
+    }
+  }
+
+  public async applyCardSkin(
+    card?: GameDesignCard,
+    art?: ApplyCardSkinArt,
+    opts?: { instant?: boolean }
+  ): Promise<void> {
+    const seq = ++this.skinApplySeq;
+    const resolvedCard =
+      card ||
+      this.lastCard ||
+      buildPresetCard({
+        name: "Player 1",
+        genre: "runner",
+        hero: "Pip",
+        vibe: this.currentVibe,
+      });
+    this.lastCard = resolvedCard;
+    this.hasCustomSkin = Boolean(
+      art?.bannerUrl ||
+        art?.sideUrl ||
+        art?.attractUrl ||
+        art?.banner ||
+        art?.side ||
+        art?.attract
+    );
+
+    const [baseImage, bannerImg, sideImg, attractImg] = await Promise.all([
+      loadBaseCabinetImage(),
+      art?.banner
+        ? Promise.resolve(art.banner)
+        : loadImageSource(art?.bannerUrl),
+      art?.side ? Promise.resolve(art.side) : loadImageSource(art?.sideUrl),
+      art?.attract
+        ? Promise.resolve(art.attract)
+        : loadImageSource(art?.attractUrl),
+    ]);
+    if (seq !== this.skinApplySeq || this.destroyed) return;
+
+    const skinTex = composeCabinetSkin({
+      baseImage,
+      card: resolvedCard,
+      bannerImage: bannerImg,
+      sideImage: sideImg,
+      attractImage: attractImg,
+    });
+
+    const regions = skinTex.userData?.regions as ComposedRegions | undefined;
+    if (regions) {
+      const bannerKey = art?.banner || art?.bannerUrl || bannerImg;
+      const sideKey = art?.side || art?.sideUrl || sideImg;
+      if (bannerKey && !opts?.instant && bannerKey !== this.lastWipedBannerKey) {
+        this.lastWipedBannerKey = bannerKey;
+        await this.wipeMarqueeIn(regions.marqueeLow || regions.marquee);
+        if (seq !== this.skinApplySeq || this.destroyed) return;
+      } else {
+        if (bannerKey) this.lastWipedBannerKey = bannerKey;
+        this.setMarqueeCanvas(regions.marqueeLow || regions.marquee);
+      }
+      if (sideKey && !opts?.instant && sideKey !== this.lastWipedSideKey) {
+        this.lastWipedSideKey = sideKey;
+        await this.wipeSideIn(regions.sideLow || regions.side);
+        if (seq !== this.skinApplySeq || this.destroyed) return;
+      } else {
+        if (sideKey) this.lastWipedSideKey = sideKey;
+        this.setSideCanvas(regions.sideLow || regions.side);
+      }
+      if (regions.attract && (attractImg || art?.attractUrl)) {
+        this.attractScreen.setAttractImage(regions.attract);
+      }
+      this.setCabinetColors({
+        trim: regions.trim,
+        body: regions.body,
+        buttons: regions.buttons,
+      });
+    }
+
+    const houseMatch = resolvedCard.id?.startsWith("house_")
+      ? (resolvedCard.id.slice(6) as MockGameKey)
+      : undefined;
+    this.attractScreen.setState({
+      genre: resolvedCard.genre,
+      mockGameKey: houseMatch && MOCK_GAMES[houseMatch] ? houseMatch : undefined,
+      hero: resolvedCard.hero?.short || resolvedCard.hero?.description || "",
+      vibe: resolvedCard.vibe,
+      buildTitle: resolvedCard.title,
+    });
+  }
+
+  private uvTestActive = false;
+
+  public applyUvTestCard(side: "right" | "left" = "right"): void {
+    this.uvTestActive = true;
+    if (side === "left") {
+      this.setStepCamera("uv-left", true);
+    } else {
+      this.setStepCamera("create", true);
+    }
+    const test = composeUvTestCard();
+    this.setMarqueeCanvas(test.marquee);
+    this.setSideCanvas(test.side);
+    this.attractScreen.ctx.imageSmoothingEnabled = false;
+    this.attractScreen.ctx.drawImage(
+      test.screen,
+      0,
+      0,
+      this.attractScreen.canvas.width,
+      this.attractScreen.canvas.height
+    );
+    this.attractScreen.texture.needsUpdate = true;
+    this.crtMat.uniforms.uTex.value = this.attractScreen.texture;
+    this.crtMat.uniforms.map.value = this.attractScreen.texture;
+  }
+
+  public updateCrtFramebuffer(rgba: Uint8ClampedArray | Uint8Array): void {
+    this.crtTex = updateCrtDataTexture(this.crtTex, rgba);
+    computeFrameAverageColor(rgba, this.screenLightTargetColor);
+    if (!this.usingAttract) {
+      this.crtMat.uniforms.uTex.value = this.crtTex;
+      this.crtMat.uniforms.map.value = this.crtTex;
+    }
+  }
+
+  public useAttractScreen(enabled: boolean): void {
+    this.usingAttract = enabled;
+    const activeTex = enabled ? this.attractScreen.texture : this.crtTex;
+    this.crtMat.uniforms.uTex.value = activeTex;
+    this.crtMat.uniforms.map.value = activeTex;
+  }
+
+  public triggerPowerCycle(): void {
+    this.powerAnimState.active = true;
+    this.powerAnimState.elapsed = 0;
+  }
+
+  /**
+   * Live cartridge <-> 3D cabinet reactive feedback:
+   * - "score" / "powerup" / "win" / "coin": pulses marquee emissive intensity, trim glow, and CRT room light
+   * - "shake" / "hit" / "boom" / "loseLife": applies a physical micro-jolt to the 3D cabinet mesh in sync with 2D shake
+   * - "gameover": pulses cabinet glow and brief shudder
+   */
+  public pulseCabinetFx(kind: string, intensity = 0.5): void {
+    if (this.fixedTime !== null || this.reducedMotion || this.uvTestActive) {
+      return;
+    }
+    const clamped = Math.max(0.15, Math.min(1.2, Number(intensity) || 0.5));
+    const k = (kind || "").toLowerCase();
+
+    if (k === "score" || k === "powerup" || k === "win" || k === "coin") {
+      this.fxGlowBoost = Math.min(0.6, this.fxGlowBoost + 0.3 * clamped);
+    } else if (
+      k === "shake" ||
+      k === "hit" ||
+      k === "boom" ||
+      k === "explode" ||
+      k === "loselife"
+    ) {
+      this.fxJoltAmp = Math.min(1.0, Math.max(this.fxJoltAmp, clamped));
+      this.fxJoltPhase = 0;
+      this.fxJoltDir = -this.fxJoltDir;
+      this.fxGlowBoost = Math.min(0.6, this.fxGlowBoost + 0.15 * clamped);
+    } else if (k === "gameover") {
+      this.fxGlowBoost = Math.min(0.6, this.fxGlowBoost + 0.4 * clamped);
+      this.fxJoltAmp = Math.min(1.0, Math.max(this.fxJoltAmp, 0.7 * clamped));
+      this.fxJoltPhase = 0;
+      this.fxJoltDir = -this.fxJoltDir;
+    }
+  }
+
+  public nudgeAttractHero(dx: number, jump = false): void {
+    this.attractScreen.nudgeHero(dx, jump);
+  }
+
+  public pressCabinetButton(key: string): void {
+    const k = key.toLowerCase();
+
+    if (k === "arrowleft" || k === "keya" || k === "a" || k === "left") {
+      this.joystickState.targetTiltX = -1;
+      this.joystickState.releaseTimer = 0.16;
+      this.nudgeAttractHero(-8, false);
+      return;
+    }
+    if (k === "arrowright" || k === "keyd" || k === "d" || k === "right") {
+      this.joystickState.targetTiltX = 1;
+      this.joystickState.releaseTimer = 0.16;
+      this.nudgeAttractHero(8, false);
+      return;
+    }
+    if (k === "arrowup" || k === "keyw" || k === "w" || k === "up") {
+      this.joystickState.targetTiltZ = -1;
+      this.joystickState.releaseTimer = 0.16;
+      return;
+    }
+    if (k === "arrowdown" || k === "keys" || k === "s" || k === "down") {
+      this.joystickState.targetTiltZ = 1;
+      this.joystickState.releaseTimer = 0.16;
+      return;
+    }
+
+    const targetNames: string[] = [];
+    if (
+      k === "space" ||
+      k === " " ||
+      k === "keyz" ||
+      k === "z" ||
+      k === "keyj" ||
+      k === "j" ||
+      k === "enter" ||
+      k === "action"
+    ) {
+      targetNames.push("button_2", "button_3", "button_8", "button_9");
+      this.nudgeAttractHero(0, true);
+    } else if (
+      k === "keyx" ||
+      k === "x" ||
+      k === "keyk" ||
+      k === "k" ||
+      k === "shiftleft" ||
+      k === "shiftright" ||
+      k === "b"
+    ) {
+      targetNames.push("button_4", "button_5", "button_10", "button_11");
+    } else {
+      targetNames.push("button", "button_1", "button_6", "button_7");
+    }
+
+    for (const name of targetNames) {
+      const st = this.buttonStates.get(name);
+      if (st) {
+        st.targetPress = 1;
+        st.mat.emissiveIntensity = 1.25;
+      }
+    }
+  }
+
+  private nowSeconds(): number {
+    return this.fixedTime !== null
+      ? this.fixedTime
+      : (performance.now() - this.t0) / 1000;
+  }
+
+  private stepSpringScalar(
+    current: number,
+    target: number,
+    vel: number,
+    dt: number,
+    omega = 7.5
+  ): [number, number] {
+    // Critically damped spring
+    const f = 1 + 2 * dt * omega;
+    const oo = omega * omega;
+    const hoo = dt * oo;
+    const hhoo = dt * hoo;
+    const detInv = 1 / (f + hhoo);
+    const detX = f * current + dt * vel + hhoo * target;
+    const detV = vel + hoo * (target - current);
+    return [detX * detInv, detV * detInv];
+  }
+
+  private updateCameraSpring(dt: number, t: number): void {
+    const aspect = this.rw / Math.max(1, this.rh);
+    const base = this.computeCameraFraming(this.cameraMode, aspect);
+    this.camDesiredFov = base.fov;
+    this.camDesiredPos.copy(base.pos);
+    this.camDesiredTarget.copy(base.target);
+    this.camDesiredShiftX = base.shiftX;
+
+    // Subtle camera choreography when not in deterministic fixed-time screenshot mode
+    if (this.fixedTime === null && !this.reducedMotion) {
+      if (
+        this.cameraMode === "create" ||
+        typeof this.cameraMode === "number" ||
+        this.cameraMode === "attract"
+      ) {
+        this.camDesiredPos.x += Math.sin(t * 0.45) * 0.035;
+        this.camDesiredPos.y += Math.cos(t * 0.35) * 0.015;
+      } else if (this.cameraMode === "build") {
+        // Slow dolly in during Build
+        const dolly = Math.sin(t * 0.3) * 0.08;
+        this.camDesiredPos.z -= 0.08 + dolly;
+        this.camDesiredPos.x += Math.cos(t * 0.4) * 0.04;
+      }
+
+      // Mouse-controlled 3D cabinet parallax / orbit on Homescreen ("attract") and non-play views
+      const mouseOrbitActive =
+        this.parallaxEnabled &&
+        this.cameraMode !== "play" &&
+        this.cameraMode !== "switch" &&
+        !this.uvTestActive &&
+        !this.benchRecording;
+
+      if (mouseOrbitActive && (this.pointerTargetX !== 0 || this.pointerTargetY !== 0)) {
+        const dx = this.camDesiredPos.x - this.camDesiredTarget.x;
+        const dz = this.camDesiredPos.z - this.camDesiredTarget.z;
+        const yawScale = this.cameraMode === "attract" ? 0.3 : 0.16;
+        const pitchScale = this.cameraMode === "attract" ? 0.18 : 0.08;
+        const yaw = -this.pointerTargetX * yawScale;
+        const cosY = Math.cos(yaw);
+        const sinY = Math.sin(yaw);
+        this.camDesiredPos.x = this.camDesiredTarget.x + dx * cosY + dz * sinY;
+        this.camDesiredPos.z = this.camDesiredTarget.z - dx * sinY + dz * cosY;
+        this.camDesiredPos.y += this.pointerTargetY * pitchScale;
+        if (this.cameraMode === "attract") {
+          this.camDesiredTarget.x += this.pointerTargetX * 0.1;
+          this.camDesiredTarget.y += this.pointerTargetY * 0.06;
+        }
+      }
+    }
+
+    if (this.fixedTime !== null || this.reducedMotion) {
+      this.camCurrentFov = this.camDesiredFov;
+      this.camCurrentPos.copy(this.camDesiredPos);
+      this.camCurrentTarget.copy(this.camDesiredTarget);
+      this.camCurrentShiftX = this.camDesiredShiftX;
+    } else {
+      const [px, vx] = this.stepSpringScalar(
+        this.camCurrentPos.x,
+        this.camDesiredPos.x,
+        this.camVelPos.x,
+        dt
+      );
+      const [py, vy] = this.stepSpringScalar(
+        this.camCurrentPos.y,
+        this.camDesiredPos.y,
+        this.camVelPos.y,
+        dt
+      );
+      const [pz, vz] = this.stepSpringScalar(
+        this.camCurrentPos.z,
+        this.camDesiredPos.z,
+        this.camVelPos.z,
+        dt
+      );
+      this.camCurrentPos.set(px, py, pz);
+      this.camVelPos.set(vx, vy, vz);
+
