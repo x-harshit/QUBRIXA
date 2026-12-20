@@ -440,3 +440,445 @@ function drawCenterCropped(
   const targetAspect = dw / dh;
   const srcAspect = sw / sh;
 
+  let sx = 0;
+  let sy = 0;
+  let sWidth = sw;
+  let sHeight = sh;
+
+  if (srcAspect > targetAspect) {
+    sWidth = Math.round(sh * targetAspect);
+    sx = Math.round((sw - sWidth) / 2);
+  } else {
+    sHeight = Math.round(sw / targetAspect);
+    sy = Math.round((sh - sHeight) / 2);
+  }
+
+  ctx.drawImage(img, sx, sy, sWidth, sHeight, dx, dy, dw, dh);
+}
+
+function upscaleNearest(src: HTMLCanvasElement, factor: number): HTMLCanvasElement {
+  const dst = makeCanvas(src.width * factor, src.height * factor);
+  const ctx = dst.getContext("2d")!;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(src, 0, 0, dst.width, dst.height);
+  return dst;
+}
+
+export interface ComposeSkinInput {
+  baseImage?: HTMLImageElement | HTMLCanvasElement | null;
+  card: GameDesignCard;
+  bannerImage?: HTMLImageElement | HTMLCanvasElement | null;
+  sideImage?: HTMLImageElement | HTMLCanvasElement | null;
+  attractImage?: HTMLImageElement | HTMLCanvasElement | null;
+}
+
+export interface ComposedRegions {
+  marquee: HTMLCanvasElement;
+  side: HTMLCanvasElement;
+  attract: HTMLCanvasElement;
+  marqueeLow: HTMLCanvasElement;
+  sideLow: HTMLCanvasElement;
+  trim: string;
+  body: string;
+  buttons: string[];
+}
+
+/**
+ * Compose the 3 pixel-snapped region canvases (marquee 288x40 -> 2016x280, side 100x202 -> 1000x2020,
+ * attract 160x100 -> 320x200).
+ */
+export function splitSideTitleLines(title: string, maxLineChars = 11): [string, string] {
+  const words = title.trim().toUpperCase().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return ["QUBRIXA", ""];
+  if (words.length === 1) {
+    const w = words[0];
+    return w.length <= maxLineChars
+      ? [w, ""]
+      : [w.slice(0, maxLineChars), w.slice(maxLineChars, maxLineChars * 2)];
+  }
+  let bestSplit = Math.ceil(words.length / 2);
+  let bestScore = Infinity;
+  for (let i = 1; i < words.length; i++) {
+    const l1 = words.slice(0, i).join(" ");
+    const l2 = words.slice(i).join(" ");
+    const overflow =
+      Math.max(0, l1.length - maxLineChars) * 10 +
+      Math.max(0, l2.length - maxLineChars) * 10;
+    const diff = Math.abs(l1.length - l2.length);
+    const score = overflow + diff;
+    if (score < bestScore) {
+      bestScore = score;
+      bestSplit = i;
+    }
+  }
+  const rawL1 = words.slice(0, bestSplit).join(" ");
+  const rawL2 = words.slice(bestSplit).join(" ");
+  const fitLine = (line: string) => {
+    if (line.length <= maxLineChars) return line;
+    return line.includes(" ")
+      ? stripTrailingStopwords(truncateStr(line, maxLineChars)) || line.slice(0, maxLineChars)
+      : line.slice(0, maxLineChars);
+  };
+  return [fitLine(rawL1), fitLine(rawL2)];
+}
+
+export function composeRegionCanvases(input: ComposeSkinInput): ComposedRegions {
+  const { card, bannerImage, sideImage, attractImage } = input;
+  const vibeDef = VIBES[card.vibe] || VIBES.sunset;
+  const pal = card.palette || vibeDef.palette;
+  const heroSprite = makeGenreSpriteCanvas(card.genre || "runner");
+  const title = (card.title || "QUBRIXA").toUpperCase();
+
+  // Marquee: 288x40 art snapped to palette, add title, scale up 7x
+  const mqLow = makeCanvas(288, 40);
+  const mqCtx = mqLow.getContext("2d")!;
+  const isPrecomposedMarquee =
+    Boolean(bannerImage) &&
+    bannerImage!.width === 288 &&
+    bannerImage!.height === 40;
+
+  if (isPrecomposedMarquee && bannerImage) {
+    mqCtx.imageSmoothingEnabled = false;
+    mqCtx.drawImage(bannerImage, 0, 0, 288, 40);
+  } else {
+    if (bannerImage) {
+      mqCtx.imageSmoothingEnabled = true;
+      mqCtx.imageSmoothingQuality = "high";
+      drawCenterCropped(mqCtx, bannerImage, 0, 0, 288, 40);
+      snapCanvasToPalette32(mqLow, 0.06);
+    } else {
+      ditherVerticalGradient(mqCtx, 0, 0, 288, 40, ["#111D35", pal.bg, pal.fg, pal.accent1]);
+      mqCtx.fillStyle = pal.ui || "#FFF1E8";
+      for (let i = 0; i < 30; i++) {
+        mqCtx.fillRect((i * 97) % 288, (i * 23) % 22, 1, 1);
+      }
+      mqCtx.imageSmoothingEnabled = false;
+      const sc = 2;
+      const sw = heroSprite.width * sc;
+      const sh = heroSprite.height * sc;
+      mqCtx.drawImage(heroSprite, 10, Math.max(2, 36 - sh), sw, sh);
+      mqCtx.save();
+      mqCtx.translate(278, 0);
+      mqCtx.scale(-1, 1);
+      mqCtx.drawImage(heroSprite, 0, Math.max(2, 36 - sh), sw, sh);
+      mqCtx.restore();
+    }
+
+    // Frame borders & title on marquee
+    mqCtx.fillStyle = "#291814";
+    mqCtx.fillRect(0, 0, 288, 2);
+    mqCtx.fillRect(0, 38, 288, 2);
+    mqCtx.fillStyle = pal.fg;
+    mqCtx.fillRect(0, 34, 288, 2);
+
+    // Press Start 2P auto-fitted on a single centered line (up to 18 chars fits cleanly in 288px width)
+    const fSize =
+      title.length > 16 ? 9 : title.length > 13 ? 10 : title.length > 10 ? 13 : 15;
+    const fY = Math.round((40 - fSize) / 2) + 1;
+    drawPixelText(mqCtx, title, 144, fY, {
+      size: fSize,
+      align: "center",
+      grad: [pal.accent2, pal.accent1],
+      outline: "#291814",
+      shadow: pal.accent1,
+      shadowD: 2,
+    });
+  }
+
+  // Side panel: 100x202 art snapped to palette with diagonal stripes & title, scale up 10x
+  const sdLow = makeCanvas(100, 202);
+  const sdCtx = sdLow.getContext("2d")!;
+  const isPrecomposedSide =
+    Boolean(sideImage) &&
+    sideImage!.width === 100 &&
+    sideImage!.height === 202;
+
+  if (isPrecomposedSide && sideImage) {
+    sdCtx.imageSmoothingEnabled = false;
+    sdCtx.drawImage(sideImage, 0, 0, 100, 202);
+  } else {
+    if (sideImage) {
+      sdCtx.imageSmoothingEnabled = true;
+      sdCtx.imageSmoothingQuality = "high";
+      drawCenterCropped(sdCtx, sideImage, 0, 0, 100, 202);
+      snapCanvasToPalette32(sdLow, 0.06);
+    } else {
+      sdCtx.imageSmoothingEnabled = false;
+      ditherVerticalGradient(sdCtx, 0, 0, 100, 202, ["#111D35", pal.bg, pal.fg, pal.accent1]);
+      sdCtx.fillStyle = pal.ui || "#FFF1E8";
+      for (let i = 0; i < 40; i++) {
+        sdCtx.fillRect((i * 37) % 100, (i * 53) % 110, 1, 1);
+      }
+      ditherDisc(sdCtx, 50, 95, 26, pal.accent2, pal.fg, 4);
+      // Silhouette hills
+      for (let i = 0; i < 100; i++) {
+        const y1 = Math.round(132 + Math.sin((i / 100) * 9.42 + 1) * 7);
+        sdCtx.fillStyle = pal.bg;
+        sdCtx.fillRect(i, y1, 1, 202 - y1);
+        sdCtx.fillStyle = pal.fg;
+        sdCtx.fillRect(i, y1, 1, 1);
+        const y2 = Math.round(150 + Math.sin((i / 100) * 9.42 + 2.5) * 6);
+        sdCtx.fillStyle = "#422136";
+        sdCtx.fillRect(i, y2, 1, 202 - y2);
+      }
+      // Center hero sprite
+      const hScale = 4;
+      const hw = heroSprite.width * hScale;
+      const hh = heroSprite.height * hScale;
+      sdCtx.drawImage(heroSprite, Math.round((100 - hw) / 2), 96 - Math.round(hh / 2), hw, hh);
+    }
+
+    // Classic 80s diagonal stripes across bottom 18%
+    const stripeColors = [pal.accent2, pal.accent1, pal.fg];
+    stripeColors.forEach((col, k) => {
+      sdCtx.fillStyle = col;
+      for (let i = 0; i < 100; i++) {
+        sdCtx.fillRect(i, Math.round(176 - k * 7 - i * 0.35), 1, 4);
+      }
+    });
+
+    // Small title at the top of side panel
+    const [topLine1, topLine2] = splitSideTitleLines(title, 11);
+    drawPixelText(sdCtx, topLine1, 50, 12, {
+      size: 8,
+      align: "center",
+      color: pal.accent2,
+      outline: "#291814",
+      shadow: "#291814",
+      shadowD: 2,
+    });
+    if (topLine2) {
+      drawPixelText(sdCtx, topLine2, 50, 24, {
+        size: 8,
+        align: "center",
+        color: pal.accent2,
+        outline: "#291814",
+        shadow: "#291814",
+        shadowD: 2,
+      });
+    }
+  }
+
+  // Attract screen: 160x100 snapped to palette, scale up 2x
+  const atLow = makeCanvas(160, 100);
+  const atCtx = atLow.getContext("2d")!;
+  const isPrecomposedAttract =
+    Boolean(attractImage) &&
+    attractImage!.width === 160 &&
+    attractImage!.height === 100;
+
+  if (isPrecomposedAttract && attractImage) {
+    atCtx.imageSmoothingEnabled = false;
+    atCtx.drawImage(attractImage, 0, 0, 160, 100);
+  } else if (attractImage) {
+    atCtx.imageSmoothingEnabled = true;
+    atCtx.imageSmoothingQuality = "high";
+    drawCenterCropped(atCtx, attractImage, 0, 0, 160, 100);
+    snapCanvasToPalette32(atLow, 0.06);
+  } else {
+    ditherVerticalGradient(atCtx, 0, 0, 160, 100, ["#111D35", pal.bg, pal.fg]);
+    ditherDisc(atCtx, 80, 50, 24, pal.accent2, pal.accent1, 3);
+    atCtx.imageSmoothingEnabled = false;
+    atCtx.drawImage(
+      heroSprite,
+      Math.round(80 - heroSprite.width * 1.5),
+      Math.round(50 - heroSprite.height * 1.5),
+      heroSprite.width * 3,
+      heroSprite.height * 3
+    );
+  }
+
+  const marquee = upscaleNearest(mqLow, 7); // 2016x280
+  const side = upscaleNearest(sdLow, 10); // 1000x2020
+  const attract = upscaleNearest(atLow, 2); // 320x200
+
+  const buttons = [
+    pal.accent1,
+    pal.accent2,
+    pal.fg,
+    vibeDef.trim,
+    "#29ADFF",
+    "#FF77A8",
+  ];
+
+  return {
+    marquee,
+    side,
+    attract,
+    marqueeLow: mqLow,
+    sideLow: sdLow,
+    trim: vibeDef.trim,
+    body: vibeDef.body,
+    buttons,
+  };
+}
+
+/**
+ * 1024x1024 offscreen canvas compositor:
+ * - Starts with a fresh 1024x1024 canvas and draws `baseImage` (`ArcadeMachine.png`) first.
+ * - Uses `ctx.globalCompositeOperation = 'multiply'` so baked ambient-occlusion and woodgrain detail stay visible.
+ * - Composites:
+ *   - `sideImage` (9:16) into the left & right side-panel UV islands (`x: 0..420, y: 180..980` and `x: 604..1024, y: 180..980`)
+ *   - `bannerImage` (21:9) into the top marquee band (`x: 120..904, y: 20..160`)
+ * - Draws `card.title` centered over the marquee band in `"Press Start 2P"` with dark stroke + vibe accent fill + subtle glow.
+ * - Returns a `THREE.CanvasTexture` (`colorSpace = THREE.SRGBColorSpace`, `needsUpdate = true`),
+ *   with `userData.regions` holding the dedicated marquee/side/attract canvases for the 3D cabinet groups.
+ */
+export function composeCabinetSkin(input: ComposeSkinInput): THREE.CanvasTexture {
+  const { card, bannerImage, sideImage } = input;
+  const baseImage = input.baseImage || cachedBaseImage || createFallbackBaseCabinetCanvas();
+  const vibeDef = VIBES[card.vibe] || VIBES.sunset;
+  const pal = card.palette || vibeDef.palette;
+
+  const regions = composeRegionCanvases(input);
+
+  const canvas = makeCanvas(1024, 1024);
+  const ctx = canvas.getContext("2d")!;
+
+  // 1. Draw base AO / woodgrain diffuse map first
+  ctx.globalCompositeOperation = "source-over";
+  ctx.drawImage(baseImage, 0, 0, 1024, 1024);
+
+  // 2. Multiply vibe shell tint + side & banner art over baseImage so AO shadows remain visible
+  ctx.save();
+  ctx.globalCompositeOperation = "multiply";
+
+  // Subtle shell tint outside art islands
+  ctx.fillStyle = pal.bg;
+  ctx.fillRect(0, 0, 1024, 1024);
+
+  // Left & right side-panel UV islands (x: 0..420, y: 180..980 and x: 604..1024, y: 180..980)
+  const sideSrc = sideImage || regions.side;
+  drawCenterCropped(ctx, sideSrc, 0, 180, 420, 800);
+  drawCenterCropped(ctx, sideSrc, 604, 180, 420, 800);
+
+  // Top marquee band (x: 120..904, y: 20..160)
+  const bannerSrc = bannerImage || regions.marqueeLow;
+  drawCenterCropped(ctx, bannerSrc, 120, 20, 784, 140);
+  ctx.restore();
+
+  // Also blend crisp pixel details at 75% source-over on the marquee/side islands so dark vibes stay vivid
+  ctx.save();
+  ctx.globalAlpha = 0.78;
+  ctx.imageSmoothingEnabled = false;
+  drawCenterCropped(ctx, regions.sideLow, 0, 180, 420, 800);
+  drawCenterCropped(ctx, regions.sideLow, 604, 180, 420, 800);
+  drawCenterCropped(ctx, regions.marqueeLow, 120, 20, 784, 140);
+  ctx.restore();
+
+  // 3. Draw card.title centered over the marquee band (x: 120..904, y: 20..160) in "Press Start 2P"
+  const title = (card.title || "QUBRIXA").toUpperCase();
+  ctx.save();
+  ctx.font = '36px "Press Start 2P", monospace';
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.shadowColor = pal.accent1;
+  ctx.shadowBlur = 12;
+  ctx.lineWidth = 6;
+  ctx.strokeStyle = "#291814";
+  ctx.strokeText(title, 512, 90);
+  ctx.fillStyle = pal.accent2 || pal.accent1;
+  ctx.fillText(title, 512, 90);
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  tex.userData = {
+    regions,
+    marquee: regions.marquee,
+    side: regions.side,
+    attract: regions.attract,
+    trim: regions.trim,
+    body: regions.body,
+    buttons: regions.buttons,
+  };
+  return tex;
+}
+
+/**
+ * Procedural preview skin during Wizard Steps 1-4 before AI art arrives.
+ */
+export function composeProceduralSkin(opts: {
+  name?: string;
+  title?: string;
+  vibe?: VibeName;
+  genre?: GenreName;
+  hero?: string;
+  step?: number;
+  baseImage?: HTMLImageElement | HTMLCanvasElement | null;
+}): THREE.CanvasTexture {
+  const vibe: VibeName = opts.vibe || "sunset";
+  const genre: GenreName = opts.genre || "runner";
+  const vibeDef = VIBES[vibe] || VIBES.sunset;
+  const cleanName = (opts.name || "").trim().toUpperCase();
+  const marqueeTitle =
+    opts.title?.trim().toUpperCase() ||
+    (cleanName ? `${cleanName}'S GAME` : "QUBRIXA");
+
+  // Placeholder marquee while art is still loading
+  const mqLow = makeCanvas(288, 40);
+  const mqCtx = mqLow.getContext("2d")!;
+  const isStep4 = (opts.step ?? 1) >= 4;
+  ditherVerticalGradient(
+    mqCtx,
+    0,
+    0,
+    288,
+    40,
+    isStep4
+      ? ["#111D35", vibeDef.palette.bg, vibeDef.palette.fg]
+      : ["#111D35", "#422136", "#111D35"]
+  );
+  mqCtx.fillStyle = "#291814";
+  mqCtx.fillRect(0, 0, 288, 2);
+  mqCtx.fillRect(0, 38, 288, 2);
+  const mText = marqueeTitle.slice(0, 19);
+  const mSize = mText.length > 16 ? 9 : mText.length > 13 ? 11 : mText.length > 10 ? 13 : 15;
+  const mY = Math.round((40 - mSize) / 2) + 1;
+  drawPixelText(mqCtx, mText, 144, mY, {
+    size: mSize,
+    align: "center",
+    color: "#FFCCAA",
+    outline: "#291814",
+    shadow: isStep4 ? vibeDef.palette.accent1 : "#7E2553",
+    shadowD: 2,
+  });
+
+  // Blank preview side panel
+  const sdLow = makeCanvas(100, 202);
+  const sdCtx = sdLow.getContext("2d")!;
+  sdCtx.fillStyle = isStep4 ? vibeDef.body : "#422136";
+  sdCtx.fillRect(0, 0, 100, 202);
+  sdCtx.fillStyle = isStep4 ? vibeDef.palette.bg : "#49333B";
+  for (let j = 0; j < 202; j += 2) {
+    for (let i = (j / 2) % 2; i < 100; i += 4) {
+      sdCtx.fillRect(i, j, 1, 1);
+    }
+  }
+  const stripeCols = isStep4
+    ? [vibeDef.palette.accent1, vibeDef.palette.fg]
+    : ["#754665", "#49333B"];
+  stripeCols.forEach((col, k) => {
+    sdCtx.fillStyle = col;
+    for (let i = 0; i < 100; i++) {
+      sdCtx.fillRect(i, Math.round(176 - k * 7 - i * 0.35), 1, 4);
+    }
+  });
+  drawPixelText(sdCtx, "?", 50, 80, {
+    size: 32,
+    align: "center",
+    color: isStep4 ? vibeDef.palette.accent2 : "#754665",
+    shadow: "#291814",
+    shadowD: 3,
+  });
+
+  const marquee = upscaleNearest(mqLow, 7);
+  const side = upscaleNearest(sdLow, 10);
+
+  // Also build the 1024x1024 combined texture
+  const baseImage = opts.baseImage || cachedBaseImage || createFallbackBaseCabinetCanvas();
+  const canvas = makeCanvas(1024, 1024);
+  const ctx = canvas.getContext("2d")!;
+  ctx.drawImage(baseImage, 0, 0, 1024, 1024);
+  ctx.save();
