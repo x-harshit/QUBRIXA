@@ -954,3 +954,481 @@ const QubrixaArcade: React.FC = () => {
       }
     };
 
+    const onKeyUp = (e: KeyboardEvent) => {
+      applyCartKeyInput(keyStateRef.current, e.key.toLowerCase(), false);
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+    };
+  }, [
+    appState,
+    library.length,
+    handleLaunchFromHome,
+    handleBackToHome,
+    handleSwitch,
+    handleOpenSettings,
+    handleCloseSettings,
+    bootGameInCart,
+  ]);
+
+  // Fade Play `.corner` controls gently after 3s without pointer activity
+  useEffect(() => {
+    if (appState !== "play") {
+      setControlsIdle(false);
+      return;
+    }
+    const resetIdle = () => {
+      setControlsIdle(false);
+      if (idleMouseTimerRef.current) {
+        clearTimeout(idleMouseTimerRef.current);
+      }
+      idleMouseTimerRef.current = setTimeout(() => {
+        setControlsIdle(true);
+      }, 3000);
+    };
+    resetIdle();
+    window.addEventListener("mousemove", resetIdle, { passive: true });
+    window.addEventListener("touchstart", resetIdle, { passive: true });
+    return () => {
+      if (idleMouseTimerRef.current) {
+        clearTimeout(idleMouseTimerRef.current);
+      }
+      window.removeEventListener("mousemove", resetIdle);
+      window.removeEventListener("touchstart", resetIdle);
+    };
+  }, [appState]);
+
+  // Mobile horizontal touch swipe to switch games in Play/Switch
+  useEffect(() => {
+    if (appState !== "play" && appState !== "switch") return;
+    const onTouchStart = (e: TouchEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest(".touch-controls") || target?.closest("button")) {
+        touchSwipeStartRef.current = null;
+        return;
+      }
+      const t = e.touches[0];
+      if (t) {
+        touchSwipeStartRef.current = { x: t.clientX, y: t.clientY };
+      }
+    };
+    const onTouchEnd = (e: TouchEvent) => {
+      const start = touchSwipeStartRef.current;
+      touchSwipeStartRef.current = null;
+      if (!start) return;
+      const t = e.changedTouches[0];
+      if (!t) return;
+      const dx = t.clientX - start.x;
+      const dy = t.clientY - start.y;
+      if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+        handleSwitch(dx < 0 ? 1 : -1);
+      }
+    };
+    window.addEventListener("touchstart", onTouchStart, { passive: true });
+    window.addEventListener("touchend", onTouchEnd, { passive: true });
+    return () => {
+      window.removeEventListener("touchstart", onTouchStart);
+      window.removeEventListener("touchend", onTouchEnd);
+    };
+  }, [appState, handleSwitch]);
+
+  const handleToggleMute = () => {
+    const nextMuted = humController.toggleMute();
+    setMuted(nextMuted);
+  };
+
+  const setTouchBtn = (btn: keyof CartInputState, pressed: boolean) => {
+    touchStateRef.current[btn] = pressed;
+    if (pressed) {
+      if (!cartBootedRef.current && activeGameRef.current) {
+        bootGameInCart(activeGameRef.current);
+      }
+      stageRef.current?.pressCabinetButton(btn);
+    }
+  };
+
+  const activeHearts = computeHeartSlots(activeGame?.bestScore || 0);
+  const activeCount = activeGame
+    ? getCollectibleCount(progression, activeGame.collectibleKey)
+    : 0;
+  const activeTarget = activeGame?.requiredCollectibles || 15;
+  const activePct = Math.min(100, Math.round((activeCount / activeTarget) * 100));
+  const activeCompleted = activeGame
+    ? progression.completedLevels.includes(activeGame.level)
+    : false;
+  const prevSpec =
+    activeGame && activeGame.level > 1
+      ? getLevelSpec(activeGame.level - 1)
+      : undefined;
+  const prevCount = prevSpec
+    ? getCollectibleCount(progression, prevSpec.collectibleKey)
+    : 0;
+  const prevPct = prevSpec
+    ? Math.min(100, Math.round((prevCount / prevSpec.required) * 100))
+    : 0;
+  const allLevelsCleared = progression.completedLevels.length >= 6;
+
+  return (
+    <>
+      <div
+        className={`boot-loader${stageReady ? " done" : ""}`}
+        aria-hidden={stageReady}
+      >
+        <div className="boot-loader-logo">
+          <img
+            src={RETRO_ASSETS.invader}
+            alt=""
+            className="px-img"
+            width={48}
+            height={40}
+          />
+          <span>QUBRIXA</span>
+        </div>
+        <div className="px-bar" aria-hidden="true">
+          <div className="px-bar-track">
+            <div className="px-bar-fill boot-fill" />
+          </div>
+        </div>
+        <div className="boot-loader-sub">WARMING UP THE CRT&hellip;</div>
+      </div>
+
+      <div className="stage-wrap" ref={stageWrapRef} />
+
+      <div
+        id="ui"
+        data-state={appState}
+        data-bench-done={benchDone ? "true" : undefined}
+      >
+        <div className="scrim" />
+
+        {/* Permanent Top Arcade Bar */}
+        <header className="top-bar">
+          <div className="wordmark">
+            <img
+              src={RETRO_ASSETS.invader}
+              alt=""
+              className="px-img"
+              width={24}
+              height={20}
+            />
+            <span>QUBRIXA</span>
+          </div>
+
+          {appState === "play" && activeGame && (
+            <div className="play-hud-badge" aria-live="polite">
+              <span className="play-hud-title">
+                LVL {String(activeGame.level).padStart(2, "0")} &middot;{" "}
+                {activeGame.title.toUpperCase()}
+              </span>
+              <span className="play-hud-stat">
+                SCORE {liveScore.toLocaleString()}
+              </span>
+              <span
+                className={`play-hud-collectible${collectPulse ? " pulse" : ""}`}
+              >
+                <img
+                  src={activeGame.collectibleIcon}
+                  alt={activeGame.collectibleName}
+                  className="px-img"
+                  width={18}
+                  height={18}
+                />
+                <span>
+                  {activeCount}/{activeTarget}{" "}
+                  {activeGame.collectiblePlural.toUpperCase()}
+                </span>
+              </span>
+              {activeGame.bestScore > 0 && (
+                <span className="play-hud-stat">
+                  BEST {activeGame.bestScore.toLocaleString()}
+                </span>
+              )}
+            </div>
+          )}
+
+          <div className="top-actions">
+            {activeGame && (
+              <button
+                type="button"
+                className={`px-coin-badge${collectPulse ? " pulse" : ""}`}
+                onClick={handleOpenSettings}
+                title={`Level ${activeGame.level}: ${activeCount}/${activeTarget} ${activeGame.collectiblePlural}`}
+                aria-label={`${activeCount} of ${activeTarget} ${activeGame.collectiblePlural} collected`}
+              >
+                <img
+                  src={activeGame.collectibleIcon}
+                  alt=""
+                  className="px-img"
+                  width={20}
+                  height={20}
+                />
+                <span>
+                  {activeCount}/{activeTarget}
+                </span>
+                <span className="px-badge-div">
+                  {progression.unlockedLevels.length}/6
+                </span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="px-icon-btn"
+              aria-label="open arcade menu and settings"
+              onClick={handleOpenSettings}
+            >
+              <img
+                src={RETRO_ASSETS.questAvailable}
+                alt=""
+                className="px-img"
+                width={18}
+                height={24}
+              />
+              <span>MENU</span>
+            </button>
+            <button
+              type="button"
+              className="px-toggle-btn"
+              aria-label={muted ? "unmute sound" : "mute sound"}
+              aria-pressed={!muted}
+              onClick={handleToggleMute}
+            >
+              <span>SFX</span>
+              <img
+                src={muted ? RETRO_ASSETS.toggleOff : RETRO_ASSETS.toggleOn}
+                alt=""
+                className="px-img"
+                width={44}
+                height={26}
+              />
+            </button>
+          </div>
+        </header>
+
+        {/* Level Unlock / Final Victory Toast */}
+        {unlockNotice && (
+          <div
+            className={`px-panel px-unlock-toast${unlockNotice.isFinal ? " victory" : ""}`}
+            role="status"
+            aria-live="polite"
+          >
+            <img
+              src={unlockNotice.icon}
+              alt=""
+              className="px-img"
+              width={36}
+              height={36}
+            />
+            <div className="px-unlock-copy">
+              <div className="px-unlock-title">{unlockNotice.title}</div>
+              <div className="px-unlock-sub">{unlockNotice.subtitle}</div>
+            </div>
+            {unlockNotice.targetLevel && (
+              <button
+                type="button"
+                className="px-btn px-btn-sm"
+                onClick={() => {
+                  const targetIdx = library.findIndex(
+                    (g) => g.level === unlockNotice.targetLevel
+                  );
+                  setUnlockNotice(null);
+                  if (targetIdx >= 0) {
+                    handleLaunchFromHome(targetIdx);
+                  }
+                }}
+              >
+                PLAY LVL {unlockNotice.targetLevel} &rarr;
+              </button>
+            )}
+            <button
+              type="button"
+              className="px-close-btn"
+              aria-label="dismiss notification"
+              onClick={() => setUnlockNotice(null)}
+            />
+          </div>
+        )}
+
+        {/* HOMESCREEN / MAIN MENU: Choose Arcade Mode (6 Games) or Story Mode (6 Chapters) */}
+        <section className="state s-home">
+          <div className="host">
+            <div className="mode-switch-row" role="tablist" aria-label="Choose game mode">
+              <button
+                type="button"
+                role="tab"
+                aria-selected="true"
+                className="mode-tab-btn active"
+              >
+                ARCADE
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected="false"
+                className="mode-tab-btn"
+                onClick={handleEnterStory}
+              >
+                STORY MODE
+              </button>
+            </div>
+
+            <div className="home-meta-row">
+              <span className="step">
+                LVL {String(activeGame?.level || 1).padStart(2, "0")}/
+                {String(library.length || 6).padStart(2, "0")}
+              </span>
+              <span className="home-meta-sep" aria-hidden="true">&middot;</span>
+              <span className="home-meta-text">
+                {activeGame?.card?.genre || "runner"}
+              </span>
+              {activeUnlocked ? (
+                <>
+                  <span className="hearts-row" aria-label="arcade score rank">
+                    {activeHearts.map((hs, idx) => (
+                      <img
+                        key={idx}
+                        src={
+                          hs === "full"
+                            ? RETRO_ASSETS.heartFull
+                            : hs === "half"
+                            ? RETRO_ASSETS.heartHalf
+                            : RETRO_ASSETS.heartEmpty
+                        }
+                        alt=""
+                        className="px-img"
+                        width={16}
+                        height={14}
+                      />
+                    ))}
+                  </span>
+                  {activeCompleted && (
+                    <span className="home-done-tag">CLEARED</span>
+                  )}
+                  {activeGame && activeGame.bestScore > 0 && (
+                    <span className="home-meta-text home-best-stat">
+                      BEST {activeGame.bestScore.toLocaleString()}
+                    </span>
+                  )}
+                </>
+              ) : (
+                <span className="home-lock-tag">LOCKED</span>
+              )}
+            </div>
+
+            <div className="say" aria-live="polite">
+              {(activeGame ? activeGame.title : "foxfire run").toUpperCase()}
+            </div>
+
+            {activeGame && (
+              <div className="home-quest-strip">
+                <img
+                  src={
+                    activeUnlocked || !prevSpec
+                      ? activeGame.collectibleIcon
+                      : prevSpec.collectibleIcon
+                  }
+                  alt=""
+                  className="px-img"
+                  width={28}
+                  height={28}
+                />
+                <div className="home-quest-body">
+                  <div className="home-quest-label">
+                    {activeUnlocked ? (
+                      <>
+                        <span>
+                          {activeGame.collectiblePlural.toUpperCase()}{" "}
+                          {activeCount}/{activeTarget}
+                        </span>
+                        <span className="home-quest-goal">
+                          {activeGame.level === 6
+                            ? activeCompleted
+                              ? "MASTERED"
+                              : "FINAL GOAL"
+                            : activeCompleted
+                            ? `LVL ${activeGame.level + 1} OPEN`
+                            : `UNLOCK LVL ${activeGame.level + 1}`}
+                        </span>
+                      </>
+                    ) : prevSpec ? (
+                      <>
+                        <span>
+                          NEED {prevSpec.required}{" "}
+                          {prevSpec.collectiblePlural.toUpperCase()} (LVL{" "}
+                          {prevSpec.level})
+                        </span>
+                        <span className="home-quest-goal">
+                          {prevCount}/{prevSpec.required}
+                        </span>
+                      </>
+                    ) : null}
+                  </div>
+                  <div className="px-step-bar" aria-hidden="true">
+                    <div
+                      className={`px-step-bar-fill${activeCompleted ? " done" : ""}`}
+                      style={{
+                        width: `${activeUnlocked ? activePct : prevPct}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div className="home-tagline">
+              {activeGame?.card?.tagline || "retro pixel-art arcade cabinet"}
+            </div>
+
+            <div className="row">
+              {activeUnlocked || !activeGame ? (
+                <button
+                  type="button"
+                  className="px-btn"
+                  onClick={() => handleLaunchFromHome()}
+                >
+                  PLAY LVL {activeGame?.level || 1} &rsaquo;
+                </button>
+              ) : (
+                <button type="button" className="px-btn" disabled>
+                  LOCKED ({prevCount}/{prevSpec?.required || 0})
+                </button>
+              )}
+              {library.length > 1 && (
+                <div className="arrows">
+                  <button
+                    type="button"
+                    className="px-slot"
+                    aria-label="previous level"
+                    onClick={() => {
+                      humController.playChime("select");
+                      setActiveGameIdx(
+                        (prev) => (prev - 1 + library.length) % library.length
+                      );
+                    }}
+                  >
+                    &lsaquo;
+                  </button>
+                  <button
+                    type="button"
+                    className="px-slot"
+                    aria-label="next level"
+                    onClick={() => {
+                      humController.playChime("select");
+                      setActiveGameIdx((prev) => (prev + 1) % library.length);
+                    }}
+                  >
+                    &rsaquo;
+                  </button>
+                </div>
+              )}
+              <button
+                type="button"
+                className="px-slot"
+                aria-label="level select and progression vault"
+                onClick={handleOpenSettings}
+              >
+                <img
+                  src={RETRO_ASSETS.questAvailable}
