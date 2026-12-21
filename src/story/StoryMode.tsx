@@ -398,3 +398,404 @@ export const StoryMode: React.FC<StoryModeProps> = ({
     const onBlur = () => {
       keyInputRef.current = {
         left: false,
+        right: false,
+        up: false,
+        down: false,
+        jump: false,
+        attack: false,
+        dash: false,
+        special: false,
+      };
+      touchInputRef.current = {
+        left: false,
+        right: false,
+        up: false,
+        down: false,
+        jump: false,
+        attack: false,
+        dash: false,
+        special: false,
+      };
+      mouseInputRef.current = { attack: false, special: false };
+    };
+
+    window.addEventListener("keydown", onDown);
+    window.addEventListener("keyup", onUp);
+    window.addEventListener("pointerup", onMouseUp);
+    window.addEventListener("mouseup", onMouseUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onDown);
+      window.removeEventListener("keyup", onUp);
+      window.removeEventListener("pointerup", onMouseUp);
+      window.removeEventListener("mouseup", onMouseUp);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [screen, prologueIdx, persistSave, hud.playerDead]);
+
+  useEffect(() => {
+    if (paused || hud.playerDead || screen !== "play") {
+      mouseInputRef.current = { attack: false, special: false };
+      touchInputRef.current = {
+        left: false,
+        right: false,
+        up: false,
+        down: false,
+        jump: false,
+        attack: false,
+        dash: false,
+        special: false,
+      };
+    }
+  }, [paused, hud.playerDead, screen]);
+
+  const setTouch = (field: keyof StoryInputState, down: boolean) => {
+    touchInputRef.current[field] = down;
+  };
+
+  const handleSelectHero = (hero: HeroId) => {
+    humController.playChime("select");
+    persistSave({ ...saveRef.current, hero });
+  };
+
+  const activeChapter =
+    STORY_CHAPTERS.find((c) => c.id === selectedChapter) || STORY_CHAPTERS[0];
+  const hasResumeCheckpoint =
+    save.lastCheckpoint && save.lastCheckpoint.chapterId === selectedChapter;
+  const hpPct = Math.max(0, Math.min(100, (hud.hp / Math.max(1, hud.maxHp)) * 100));
+  const manaPct = Math.max(0, Math.min(100, (hud.mana / Math.max(1, hud.maxMana)) * 100));
+  const bossPct =
+    hud.bossMaxHp > 0
+      ? Math.max(0, Math.min(100, (hud.bossHp / hud.bossMaxHp) * 100))
+      : 0;
+
+  return (
+    <div className="story-shell" role="region" aria-label="QUBRIXA Story Mode">
+      {/* Top Story Navigation Bar */}
+      <header className="story-topbar">
+        <div className="story-topbar-left">
+          <button
+            type="button"
+            className="px-icon-btn"
+            onClick={() => {
+              humController.playChime("select");
+              if (screen === "play") {
+                setPaused(false);
+                setScreen("hub");
+              } else {
+                onBackToMainMenu();
+              }
+            }}
+          >
+            <span>{screen === "play" ? "\u2039 CHAPTERS" : "\u2039 MAIN MENU"}</span>
+          </button>
+          <span className="story-brand-title">
+            STORY MODE · {activeChapter.title.toUpperCase()}
+          </span>
+        </div>
+
+        <div className="story-topbar-right">
+          <button
+            type="button"
+            className="px-icon-btn"
+            onClick={onSwitchToArcade}
+          >
+            <span>ARCADE</span>
+          </button>
+          <button
+            type="button"
+            className="px-icon-btn"
+            onClick={() => setScanlines((s) => !s)}
+            aria-pressed={scanlines}
+          >
+            <span>CRT {scanlines ? "ON" : "OFF"}</span>
+          </button>
+          <button
+            type="button"
+            className="px-toggle-btn"
+            aria-label={muted ? "unmute sound" : "mute sound"}
+            aria-pressed={!muted}
+            onClick={onToggleMute}
+          >
+            <span>SFX</span>
+            <img
+              src={muted ? RETRO_ASSETS.toggleOff : RETRO_ASSETS.toggleOn}
+              alt=""
+              className="px-img"
+              width={40}
+              height={24}
+            />
+          </button>
+        </div>
+      </header>
+
+      {/* Main CRT Viewport Container */}
+      <div className="story-stage">
+        {/* LOADING SCREEN */}
+        {screen === "loading" && (
+          <div className="story-center-card px-panel">
+            <div className="story-card-title">LOADING STORY REALM…</div>
+            <div className="px-bar" aria-hidden="true">
+              <div className="px-bar-track">
+                <div className="px-bar-fill" style={{ width: `${loadPct}%` }} />
+              </div>
+            </div>
+            <div className="story-muted">{loadPct}% ASSETS READY</div>
+          </div>
+        )}
+
+        {/* PROLOGUE INTRO */}
+        {screen === "prologue" && (
+          <div className="story-cutscene">
+            <div className="story-cutscene-bg" aria-hidden="true">
+              <img src={STORY_ASSET_URLS.bg1} alt="" className="story-bg-layer" />
+              <img src={STORY_ASSET_URLS.bg2} alt="" className="story-bg-layer" />
+              <img src={STORY_ASSET_URLS.bg3} alt="" className="story-bg-layer story-bg-low" />
+              <img src={STORY_ASSET_URLS.bg4} alt="" className="story-bg-layer story-bg-low" />
+            </div>
+
+            <div className="story-cutscene-actors" aria-hidden="true">
+              <div className="story-sprite-preview knight-idle-preview" />
+            </div>
+
+            <div className="px-dialogue-box story-dialogue">
+              <div className="px-dialogue-tab">
+                {STORY_PROLOGUE[prologueIdx].badge}
+              </div>
+              <div className="px-dialogue-body">
+                <div className="story-dlg-speaker">
+                  {STORY_PROLOGUE[prologueIdx].speaker}
+                </div>
+                <p className="story-dlg-text">
+                  {STORY_PROLOGUE[prologueIdx].text}
+                </p>
+              </div>
+            </div>
+
+            <div className="story-cutscene-actions">
+              <button
+                type="button"
+                className="px-slot-wide"
+                onClick={() => {
+                  persistSave({ ...saveRef.current, seenPrologue: true });
+                  setScreen("hub");
+                }}
+              >
+                SKIP INTRO
+              </button>
+              <button
+                type="button"
+                className="px-btn"
+                onClick={() => {
+                  humController.playChime("select");
+                  if (prologueIdx + 1 < STORY_PROLOGUE.length) {
+                    setPrologueIdx((i) => i + 1);
+                  } else {
+                    persistSave({ ...saveRef.current, seenPrologue: true });
+                    setScreen("hub");
+                  }
+                }}
+              >
+                {prologueIdx + 1 < STORY_PROLOGUE.length
+                  ? "NEXT \u203A"
+                  : "BEGIN JOURNEY \u203A"}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* CHAPTER SELECT / HERO PICKER HUB */}
+        {screen === "hub" && (
+          <div className="story-hub">
+            <div className="story-hub-bg" aria-hidden="true">
+              <img src={STORY_ASSET_URLS.bg1} alt="" className="story-bg-layer" />
+              <img src={STORY_ASSET_URLS.bg2} alt="" className="story-bg-layer" />
+              <img src={STORY_ASSET_URLS.bg3} alt="" className="story-bg-layer story-bg-low" />
+              <img src={STORY_ASSET_URLS.bg4} alt="" className="story-bg-layer story-bg-low" />
+            </div>
+
+            <div className="story-hub-grid">
+              {/* Left Column: Title, Hero Select & Active Chapter Briefing */}
+              <div className="px-panel story-hub-brief">
+                <div className="story-kicker">
+                  QUBRIXA ADVENTURE · {save.relics.length}/6 SEALS · {save.totalKills} DEFEATED
+                </div>
+                <h1 className="story-title">SHATTERED REALM</h1>
+
+                <div className="story-hero-row">
+                  <button
+                    type="button"
+                    className={`story-hero-btn${save.hero === "knight" ? " active" : ""}`}
+                    onClick={() => handleSelectHero("knight")}
+                  >
+                    <span className="story-hero-name">KNIGHT</span>
+                    <span className="story-hero-sub">Sword Combo · Wave</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`story-hero-btn${save.hero === "hunter" ? " active" : ""}`}
+                    onClick={() => handleSelectHero("hunter")}
+                  >
+                    <span className="story-hero-name">HUNTER</span>
+                    <span className="story-hero-sub">Blaster · Blue Bolt</span>
+                  </button>
+                </div>
+
+                <div className="story-chapter-detail">
+                  <img
+                    src={activeChapter.relicIcon}
+                    alt={activeChapter.relicName}
+                    className="px-img"
+                    width={36}
+                    height={36}
+                  />
+                  <div>
+                    <div className="story-ch-name">
+                      CH {activeChapter.id}: {activeChapter.title.toUpperCase()}
+                    </div>
+                    <div className="story-ch-sub">{activeChapter.subtitle}</div>
+                    <div className="story-ch-meta">
+                      {activeChapter.biome}
+                      {activeChapter.bossName ? ` · Boss: ${activeChapter.bossName}` : ""}
+                      {save.bestTimesSec[activeChapter.id]
+                        ? ` · Best ${save.bestTimesSec[activeChapter.id]}s`
+                        : ""}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="story-hub-actions">
+                  <button
+                    type="button"
+                    className="px-btn"
+                    onClick={() => launchChapter(selectedChapter, false)}
+                  >
+                    PLAY CH {selectedChapter} &rsaquo;
+                  </button>
+                  {hasResumeCheckpoint && (
+                    <button
+                      type="button"
+                      className="px-slot-wide"
+                      onClick={() => launchChapter(selectedChapter, true)}
+                    >
+                      CONTINUE CP
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="px-slot-wide"
+                    onClick={() => {
+                      setPrologueIdx(0);
+                      setScreen("prologue");
+                    }}
+                  >
+                    INTRO
+                  </button>
+                </div>
+
+                <div className="story-controls-hint">
+                  A/D Move &middot; Space/W Jump (x2) &middot; Left Click / F Attack &middot; Right Click / E Special &middot; Shift Dash &middot; P Pause
+                </div>
+              </div>
+
+              {/* Right Column: 6 Connected Chapters */}
+              <div className="px-panel story-chapter-list">
+                <div className="story-list-head">
+                  <span>CHAPTERS ({save.completedChapters.length}/6 CLEARED)</span>
+                  <button
+                    type="button"
+                    className="story-reset-link"
+                    onClick={() => {
+                      if (!confirmReset) {
+                        setConfirmReset(true);
+                        setTimeout(() => setConfirmReset(false), 3500);
+                      } else {
+                        const fresh = resetStorySave();
+                        setSave(fresh);
+                        setSelectedChapter(1);
+                        setConfirmReset(false);
+                      }
+                    }}
+                  >
+                    {confirmReset ? "CLICK TO CONFIRM RESET" : "RESET SAVE"}
+                  </button>
+                </div>
+
+                {STORY_CHAPTERS.map((ch) => {
+                  const unlocked = ch.id <= save.unlockedChapter;
+                  const cleared = save.completedChapters.includes(ch.id);
+                  const active = ch.id === selectedChapter;
+                  return (
+                    <button
+                      key={ch.id}
+                      type="button"
+                      disabled={!unlocked}
+                      className={`story-ch-row${active ? " active" : ""}${
+                        cleared ? " cleared" : ""
+                      }${!unlocked ? " locked" : ""}`}
+                      onClick={() => {
+                        humController.playChime("select");
+                        setSelectedChapter(ch.id);
+                      }}
+                    >
+                      <img
+                        src={ch.relicIcon}
+                        alt=""
+                        className="px-img"
+                        width={26}
+                        height={26}
+                      />
+                      <div className="story-ch-row-info">
+                        <span className="story-ch-row-title">
+                          {ch.id}. {ch.title}
+                        </span>
+                        <span className="story-ch-row-sub">
+                          {unlocked
+                            ? ch.bossName
+                              ? `${ch.relicName} · Boss: ${ch.bossName}`
+                              : ch.relicName
+                            : `Clear Ch ${ch.id - 1} to unlock`}
+                        </span>
+                      </div>
+                      <span className="story-ch-status">
+                        {cleared ? "CLEARED" : unlocked ? "OPEN" : "LOCKED"}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ACTIVE GAMEPLAY CANVAS */}
+        {screen === "play" && (
+          <div className="story-play-wrap">
+            <canvas
+              ref={canvasRef}
+              className="story-canvas"
+              width={480}
+              height={270}
+              onPointerDown={(e) => {
+                if (pausedRef.current || hud.playerDead) return;
+                if (e.pointerType === "touch") return;
+                if (e.button === 0) {
+                  e.preventDefault();
+                  mouseInputRef.current.attack = true;
+                } else if (e.button === 2) {
+                  e.preventDefault();
+                  mouseInputRef.current.special = true;
+                }
+              }}
+              onContextMenu={(e) => e.preventDefault()}
+            />
+            {scanlines && <div className="story-scanlines" aria-hidden="true" />}
+
+            {/* Player HP & Mana HUD */}
+            <div className="story-hud">
+              <div className="story-hud-left">
+                <div className="story-meter-wrap">
+                  <img
+                    src={STORY_ASSET_URLS.healthBarHud}
+                    alt="HP"
+                    className="px-img story-hud-frame"
