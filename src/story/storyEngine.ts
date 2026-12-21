@@ -746,3 +746,751 @@ export class StoryGameEngine {
 
   constructor(
     canvas: HTMLCanvasElement,
+    sprites: StorySpriteBank,
+    chapterId: number,
+    hero: HeroId,
+    callbacks: StoryEngineCallbacks,
+    resumeOptions?: { checkpointIdx?: number; maxHp?: number; attackBonus?: number }
+  ) {
+    canvas.width = VIEW_W;
+    canvas.height = VIEW_H;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("2D context unavailable");
+    ctx.imageSmoothingEnabled = false;
+    this.ctx = ctx;
+    this.sprites = sprites;
+    this.hero = hero;
+    this.callbacks = callbacks;
+    this.chapter =
+      STORY_CHAPTERS.find((c) => c.id === chapterId) || STORY_CHAPTERS[0];
+
+    for (let i = 0; i < 24; i++) {
+      this.bgParticles.push({
+        x: Math.random() * VIEW_W,
+        y: Math.random() * (VIEW_H - 40),
+        speed: 8 + Math.random() * 14,
+        kind: i % 2 === 0 ? 0 : 1,
+      });
+    }
+
+    this.player = {
+      x: 72,
+      y: GROUND_Y,
+      vx: 0,
+      vy: 0,
+      w: 16,
+      h: 28,
+      facing: 1,
+      grounded: true,
+      coyoteTimer: 0,
+      jumpBufferTimer: 0,
+      jumpsLeft: 2,
+      hp: resumeOptions?.maxHp || 6,
+      maxHp: resumeOptions?.maxHp || 6,
+      mana: 60,
+      maxMana: 100,
+      attackBonus: resumeOptions?.attackBonus || 0,
+      attackTimer: 0,
+      attackDuration: 0.24,
+      attackCd: 0,
+      comboStep: 0,
+      comboResetTimer: 0,
+      attackHitSet: new Set(),
+      dashTimer: 0,
+      dashCd: 0,
+      invulnTimer: 0,
+      hurtTimer: 0,
+      prayTimer: 0,
+      dead: false,
+      deadTimer: 0,
+      animTime: 0,
+      dustTimer: 0,
+    };
+
+    this.loadLevel(resumeOptions?.checkpointIdx);
+    this.showBanner(`CH ${this.chapter.id}: ${this.chapter.title.toUpperCase()}`, 2.4);
+    this.emitHud(true);
+  }
+
+  private loadLevel(resumeCheckpointIdx?: number): void {
+    const built = buildChapterLevel(this.chapter);
+    this.platforms = built.platforms;
+    this.blocks = built.blocks;
+    this.spikes = built.spikes;
+    this.flora = built.flora;
+    this.checkpoints = built.checkpoints;
+    this.pickups = built.pickups;
+    this.enemies = built.enemies;
+    this.boss = built.boss;
+    this.relicX = built.relicX;
+    this.relicY = built.relicY;
+    this.hasShip = built.hasShip;
+    this.spawnX = built.spawnX;
+    this.spawnY = built.spawnY;
+
+    // If chapter has a boss, spawn relic only after boss is defeated
+    this.relicSpawned = !this.boss;
+
+    if (
+      typeof resumeCheckpointIdx === "number" &&
+      resumeCheckpointIdx >= 0 &&
+      resumeCheckpointIdx < this.checkpoints.length
+    ) {
+      const cp = this.checkpoints[resumeCheckpointIdx];
+      cp.active = true;
+      this.spawnX = cp.x;
+      this.spawnY = cp.y;
+    }
+
+    this.player.x = this.spawnX;
+    this.player.y = this.spawnY;
+    this.cameraX = Math.max(
+      0,
+      Math.min(this.chapter.lengthPx - VIEW_W, this.player.x - VIEW_W * 0.35)
+    );
+  }
+
+  public setPaused(paused: boolean): void {
+    this.paused = paused;
+  }
+
+  public setHero(hero: HeroId): void {
+    this.hero = hero;
+  }
+
+  public respawnAtCheckpoint(): void {
+    this.player.x = this.spawnX;
+    this.player.y = this.spawnY;
+    this.player.vx = 0;
+    this.player.vy = 0;
+    this.player.hp = this.player.maxHp;
+    this.player.mana = Math.max(this.player.mana, 60);
+    this.player.dead = false;
+    this.player.deadTimer = 0;
+    this.player.invulnTimer = 1.2;
+    this.player.hurtTimer = 0;
+    this.projectiles = [];
+    if (this.boss && !this.boss.defeated) {
+      this.boss.hp = this.boss.maxHp;
+      this.boss.phase = 1;
+      this.boss.active = false;
+      this.boss.state = "idle";
+      this.boss.stateTimer = 1.0;
+    }
+    this.showBanner("RESPAWNED AT CHECKPOINT", 1.5);
+    this.emitHud(true);
+  }
+
+  private showBanner(text: string, duration = 2.0): void {
+    this.bannerText = text;
+    this.bannerTimer = duration;
+  }
+
+  private addShake(intensity: number, duration = 0.14): void {
+    this.shakeIntensity = Math.max(this.shakeIntensity, intensity);
+    this.shakeTimer = Math.max(this.shakeTimer, duration);
+  }
+
+  private spawnVfx(
+    kind: VfxBurst["kind"],
+    x: number,
+    y: number,
+    maxLife = 0.32,
+    scale = 1,
+    flipX = false
+  ): void {
+    this.vfx.push({ kind, x, y, life: 0, maxLife, scale, flipX });
+  }
+
+  private spawnFloat(x: number, y: number, text: string, color = "#ffec27"): void {
+    this.floats.push({ x, y, vy: -34, text, color, life: 0.75 });
+  }
+
+  private spawnBlockDebris(block: DestructBlock): void {
+    const keys: StoryAssetKey[] =
+      block.kind === "blue" ? ["bbP1", "bbP2"] : ["cbP1", "cbP2"];
+    for (let i = 0; i < 6; i++) {
+      const ang = -Math.PI * 0.15 - Math.random() * Math.PI * 0.7;
+      const spd = 70 + Math.random() * 90;
+      this.debris.push({
+        x: block.x + block.w / 2 + (Math.random() - 0.5) * 12,
+        y: block.y + block.h / 2 + (Math.random() - 0.5) * 12,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 35,
+        life: 0.55 + Math.random() * 0.25,
+        spriteKey: keys[i % keys.length],
+        color: block.kind === "blue" ? "#66d8ff" : "#d9895b",
+        size: 6,
+      });
+    }
+    if (block.drop !== "none") {
+      this.pickups.push({
+        x: block.x + block.w / 2,
+        y: block.y + 8,
+        vy: -130,
+        kind: block.drop,
+        collected: false,
+        bobOffset: 0,
+      });
+    }
+  }
+
+  private getAttackDamage(isSpecial: boolean): number {
+    const base = isSpecial ? 3 : this.hero === "knight" ? 2 : 1;
+    return base + this.player.attackBonus;
+  }
+
+  public step(rawDt: number, input: StoryInputState): void {
+    const dt = Math.min(0.033, Math.max(0.001, rawDt));
+    this.worldTime += dt;
+
+    if (this.paused) {
+      this.render();
+      return;
+    }
+
+    if (this.bannerTimer > 0) {
+      this.bannerTimer = Math.max(0, this.bannerTimer - dt);
+      if (this.bannerTimer === 0) this.bannerText = null;
+    }
+
+    if (this.hitstopTimer > 0) {
+      this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
+      this.render();
+      return;
+    }
+
+    if (!this.cleared && !this.player.dead) {
+      this.elapsedSec += dt;
+    }
+
+    if (this.shakeTimer > 0) {
+      this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+      if (this.shakeTimer === 0) this.shakeIntensity = 0;
+    }
+
+    // Update drifting bg particles
+    for (const p of this.bgParticles) {
+      p.x -= p.speed * dt;
+      if (p.x < -8) {
+        p.x = VIEW_W + 8;
+        p.y = Math.random() * (VIEW_H - 40);
+      }
+    }
+
+    this.updatePlayer(dt, input);
+    this.updateEnemies(dt);
+    this.updateBoss(dt);
+    this.updateProjectiles(dt);
+    this.updatePickups(dt);
+    this.updateCheckpoints(dt);
+    this.updateFlora(dt);
+    this.updateVfx(dt);
+    this.updateCamera(dt);
+
+    this.prevInput = { ...input };
+    this.hudThrottleTimer += dt;
+    if (this.hudThrottleTimer >= 0.06) {
+      this.hudThrottleTimer = 0;
+      this.emitHud(false);
+    }
+
+    this.render();
+  }
+
+  private updatePlayer(dt: number, input: StoryInputState): void {
+    const p = this.player;
+    p.animTime += dt;
+
+    if (p.dead) {
+      p.deadTimer += dt;
+      p.vy = Math.min(MAX_FALL, p.vy + GRAVITY * dt);
+      p.y += p.vy * dt;
+      if (p.y > GROUND_Y + 80) p.y = GROUND_Y + 80;
+      return;
+    }
+
+    // Passive mana regen
+    p.mana = Math.min(p.maxMana, p.mana + dt * 5.2);
+
+    if (p.invulnTimer > 0) p.invulnTimer = Math.max(0, p.invulnTimer - dt);
+    if (p.hurtTimer > 0) p.hurtTimer = Math.max(0, p.hurtTimer - dt);
+    if (p.prayTimer > 0) p.prayTimer = Math.max(0, p.prayTimer - dt);
+    if (p.attackCd > 0) p.attackCd = Math.max(0, p.attackCd - dt);
+    if (p.dashCd > 0) p.dashCd = Math.max(0, p.dashCd - dt);
+    if (p.comboResetTimer > 0) {
+      p.comboResetTimer -= dt;
+      if (p.comboResetTimer <= 0) p.comboStep = 0;
+    }
+
+    const jumpJustPressed = input.jump && !this.prevInput.jump;
+    const attackJustPressed = input.attack && !this.prevInput.attack;
+    const dashJustPressed = input.dash && !this.prevInput.dash;
+    const specialJustPressed = input.special && !this.prevInput.special;
+
+    if (jumpJustPressed) p.jumpBufferTimer = 0.13;
+    else p.jumpBufferTimer = Math.max(0, p.jumpBufferTimer - dt);
+
+    if (p.grounded) p.coyoteTimer = 0.11;
+    else p.coyoteTimer = Math.max(0, p.coyoteTimer - dt);
+
+    // Dash / Roll
+    if (dashJustPressed && p.dashCd <= 0 && p.dashTimer <= 0) {
+      p.dashTimer = 0.22;
+      p.dashCd = 0.52;
+      p.invulnTimer = Math.max(p.invulnTimer, 0.24);
+      p.vy = Math.min(p.vy, 0);
+      this.spawnVfx("dust_jump", p.x, p.y - 6, 0.28, 0.55, p.facing === -1);
+      this.callbacks.onSfx("jump");
+    }
+
+    // Horizontal movement
+    let moveDir = 0;
+    if (input.left) moveDir -= 1;
+    if (input.right) moveDir += 1;
+
+    if (p.dashTimer > 0) {
+      p.dashTimer -= dt;
+      p.vx = p.facing * 275;
+    } else if (p.hurtTimer > 0.08) {
+      p.vx *= 0.88;
+    } else {
+      const speed = 148;
+      p.vx = moveDir * speed;
+      if (moveDir !== 0 && p.attackTimer <= 0.04) {
+        p.facing = moveDir > 0 ? 1 : -1;
+      }
+    }
+
+    // Jump & Double Jump
+    if (p.jumpBufferTimer > 0) {
+      if (p.coyoteTimer > 0 || p.jumpsLeft > 0) {
+        const isDouble = p.coyoteTimer <= 0;
+        p.vy = isDouble ? -270 : -302;
+        p.grounded = false;
+        p.coyoteTimer = 0;
+        p.jumpBufferTimer = 0;
+        p.jumpsLeft = isDouble ? 0 : 1;
+        this.spawnVfx("dust_jump", p.x, p.y - 4, 0.26, 0.5, p.facing === -1);
+        this.callbacks.onSfx("jump");
+      }
+    }
+    // Variable jump height cut when released
+    if (!input.jump && p.vy < -120) {
+      p.vy *= 0.84;
+    }
+
+    // Attack
+    if (attackJustPressed && p.attackCd <= 0 && !this.cleared) {
+      if (this.hero === "knight") {
+        p.attackTimer = 0.24;
+        p.attackDuration = 0.24;
+        p.attackCd = 0.28;
+        p.comboStep = (p.comboStep + 1) % 3;
+        p.comboResetTimer = 0.65;
+        p.attackHitSet.clear();
+        this.weaponMode = "common";
+        this.callbacks.onSfx("attack");
+      } else {
+        // Hunter blaster shot
+        p.attackTimer = 0.14;
+        p.attackDuration = 0.14;
+        p.attackCd = 0.18;
+        this.weaponMode = "common";
+        this.projectiles.push({
+          x: p.x + p.facing * 14,
+          y: p.y - 13,
+          vx: p.facing * 310,
+          vy: 0,
+          radius: 5,
+          fromPlayer: true,
+          kind: "common",
+          dmg: this.getAttackDamage(false),
+          gravity: 0,
+          life: 1.1,
+          pierce: false,
+          hitIds: new Set(),
+        });
+        this.spawnVfx("imp_common", p.x + p.facing * 18, p.y - 13, 0.16, 0.45);
+        this.callbacks.onSfx("attack");
+      }
+    }
+
+    // Special (Knight Sword Wave / Hunter Blue Charged Bolt)
+    if (specialJustPressed && p.attackCd <= 0 && !this.cleared) {
+      const cost = this.hero === "knight" ? 25 : 18;
+      if (p.mana >= cost) {
+        p.mana -= cost;
+        p.attackTimer = 0.24;
+        p.attackDuration = 0.24;
+        p.attackCd = 0.34;
+        this.weaponMode = "blue";
+        this.projectiles.push({
+          x: p.x + p.facing * 16,
+          y: p.y - 15,
+          vx: p.facing * 270,
+          vy: 0,
+          radius: 9,
+          fromPlayer: true,
+          kind: "blue",
+          dmg: this.getAttackDamage(true),
+          gravity: 0,
+          life: 1.35,
+          pierce: true,
+          hitIds: new Set(),
+        });
+        this.spawnVfx("sparks", p.x + p.facing * 18, p.y - 15, 0.24, 0.6);
+        this.callbacks.onSfx("attack");
+      } else {
+        this.spawnFloat(p.x, p.y - 32, "LOW MANA", "#88d8ff");
+      }
+    }
+
+    // Active Knight melee hitbox
+    if (p.attackTimer > 0) {
+      p.attackTimer = Math.max(0, p.attackTimer - dt);
+      if (this.hero === "knight") {
+        const reachX = p.facing === 1 ? p.x + 2 : p.x - 42;
+        const reachW = 40;
+        const reachY = p.y - 38;
+        const reachH = 42;
+
+        // Hit enemies
+        for (const e of this.enemies) {
+          if (e.state === "dead" || p.attackHitSet.has(e)) continue;
+          if (
+            e.x + e.w / 2 >= reachX &&
+            e.x - e.w / 2 <= reachX + reachW &&
+            e.y >= reachY &&
+            e.y - e.h <= reachY + reachH
+          ) {
+            p.attackHitSet.add(e);
+            this.damageEnemy(e, this.getAttackDamage(false), p.facing);
+          }
+        }
+
+        // Hit boss
+        if (this.boss && this.boss.active && !this.boss.defeated && !p.attackHitSet.has(this.boss)) {
+          const b = this.boss;
+          if (
+            b.x + 30 >= reachX &&
+            b.x - 30 <= reachX + reachW &&
+            b.y >= reachY &&
+            b.y - 72 <= reachY + reachH
+          ) {
+            p.attackHitSet.add(b);
+            this.damageBoss(this.getAttackDamage(false));
+          }
+        }
+
+        // Hit destructible blocks
+        for (const blk of this.blocks) {
+          if (blk.broken || p.attackHitSet.has(blk)) continue;
+          if (
+            blk.x + blk.w >= reachX &&
+            blk.x <= reachX + reachW &&
+            blk.y + blk.h >= reachY &&
+            blk.y <= reachY + reachH
+          ) {
+            p.attackHitSet.add(blk);
+            this.damageBlock(blk, this.getAttackDamage(false));
+          }
+        }
+
+        // Hit flora
+        for (const fl of this.flora) {
+          if (Math.abs(fl.x - (reachX + reachW / 2)) < 26 && Math.abs(fl.y - p.y) < 32) {
+            fl.hitTimer = 0.25;
+          }
+        }
+      }
+    }
+
+    // Integrate X & clamp to world / locked boss arena
+    p.x += p.vx * dt;
+    let minWorldX = 14;
+    let maxWorldX = this.chapter.lengthPx - 14;
+    if (this.boss && this.boss.active && !this.boss.defeated) {
+      minWorldX = this.boss.arenaMinX + 12;
+      maxWorldX = this.boss.arenaMaxX - 12;
+    }
+    p.x = Math.max(minWorldX, Math.min(maxWorldX, p.x));
+
+    // Integrate Y with one-way / solid platform collision
+    const prevY = p.y;
+    const wasGrounded = p.grounded;
+    p.vy = Math.min(MAX_FALL, p.vy + GRAVITY * dt);
+    p.y += p.vy * dt;
+    p.grounded = false;
+
+    if (p.vy >= 0) {
+      for (const plat of this.platforms) {
+        if (p.x + 7 > plat.x && p.x - 7 < plat.x + plat.w) {
+          if (prevY <= plat.y + 8 && p.y >= plat.y) {
+            p.y = plat.y;
+            if (!wasGrounded && p.vy > 130) {
+              this.spawnVfx("dust_fall", p.x, p.y - 2, 0.28, 0.52);
+            }
+            p.vy = 0;
+            p.grounded = true;
+            p.jumpsLeft = 2;
+            break;
+          }
+        }
+      }
+    }
+
+    // Running dust
+    if (p.grounded && Math.abs(p.vx) > 60 && p.dashTimer <= 0) {
+      p.dustTimer += dt;
+      if (p.dustTimer > 0.2) {
+        p.dustTimer = 0;
+        this.spawnVfx("dust_run", p.x - p.facing * 8, p.y - 4, 0.25, 0.42, p.facing === -1);
+      }
+    }
+
+    // Fall into pit
+    if (p.y > VIEW_H + 34) {
+      this.hurtPlayer(2, 0);
+      if (!p.dead) {
+        p.x = Math.max(this.spawnX, p.x - 96);
+        p.y = GROUND_Y - 12;
+        p.vy = -140;
+      }
+    }
+
+    // Check spikes
+    for (const sp of this.spikes) {
+      const sw = sp.count * 16;
+      if (
+        p.x + 6 > sp.x + 2 &&
+        p.x - 6 < sp.x + sw - 2 &&
+        p.y > sp.y + 4 &&
+        p.y - p.h < sp.y + 14
+      ) {
+        this.hurtPlayer(1, p.x < sp.x + sw / 2 ? -1 : 1);
+      }
+    }
+  }
+
+  private damageBlock(blk: DestructBlock, dmg: number): void {
+    blk.hp -= dmg;
+    this.spawnVfx(
+      blk.kind === "blue" ? "sparks" : "hit",
+      blk.x + blk.w / 2,
+      blk.y + blk.h / 2,
+      0.24,
+      0.55
+    );
+    this.callbacks.onSfx("hit");
+    if (blk.hp <= 0) {
+      blk.broken = true;
+      this.spawnBlockDebris(blk);
+      this.addShake(2.2, 0.1);
+    }
+  }
+
+  private damageEnemy(e: Enemy, dmg: number, dir: 1 | -1): void {
+    e.hp -= dmg;
+    e.state = "hurt";
+    e.stateTimer = 0.2;
+    e.vx = dir * 80;
+    this.spawnVfx("hit", e.x, e.y - e.h / 2, 0.24, 0.65);
+    this.spawnFloat(e.x, e.y - e.h - 4, `-${dmg}`, "#fff1e8");
+    this.hitstopTimer = 0.032;
+    this.addShake(1.8, 0.09);
+    this.callbacks.onSfx("hit");
+
+    if (e.hp <= 0) {
+      e.state = "dead";
+      e.deadTimer = 0;
+      this.kills += 1;
+      this.callbacks.onEnemyKilled();
+      this.spawnVfx("explosion", e.x, e.y - e.h / 2, 0.36, 0.72);
+      this.callbacks.onSfx("explosion");
+      if (Math.random() < 0.65) {
+        this.pickups.push({
+          x: e.x,
+          y: e.y - 10,
+          vy: -120,
+          kind: this.player.hp < this.player.maxHp && Math.random() < 0.55 ? "health" : "mana",
+          collected: false,
+          bobOffset: 0,
+        });
+      }
+    }
+  }
+
+  private damageBoss(dmg: number): void {
+    const b = this.boss;
+    if (!b || b.defeated) return;
+    b.hp = Math.max(0, b.hp - dmg);
+    b.hitFlash = 0.14;
+    this.spawnVfx("hit", b.x + (Math.random() - 0.5) * 24, b.y - 36, 0.24, 0.8);
+    this.spawnFloat(b.x, b.y - 72, `-${dmg}`, "#ffec27");
+    this.hitstopTimer = 0.028;
+    this.addShake(2.4, 0.1);
+    this.callbacks.onSfx("hit");
+
+    if (b.phase === 1 && b.hp > 0 && b.hp <= b.maxHp * 0.5) {
+      b.phase = 2;
+      b.state = "roar";
+      b.stateTimer = 0.8;
+      this.showBanner(`${b.name} ENRAGED!`, 1.8);
+      this.spawnVfx("rose", b.x, b.y - 38, 0.48, 1.3);
+      this.callbacks.onSfx("boss");
+    }
+
+    if (b.hp <= 0) {
+      b.defeated = true;
+      b.defeatTimer = 0;
+      this.kills += 1;
+      this.callbacks.onEnemyKilled();
+      this.addShake(5.5, 0.45);
+      this.spawnVfx("rose", b.x, b.y - 36, 0.55, 1.45);
+      this.spawnVfx("explosion", b.x - 16, b.y - 26, 0.45, 1.1);
+      this.spawnVfx("explosion", b.x + 18, b.y - 46, 0.48, 1.15);
+      this.callbacks.onSfx("explosion");
+      this.relicSpawned = true;
+      this.showBanner(`${b.name} DEFEATED! CLAIM THE ${this.chapter.relicName.toUpperCase()}!`, 3.2);
+    }
+  }
+
+  private hurtPlayer(dmg: number, knockDir: number): void {
+    const p = this.player;
+    if (p.invulnTimer > 0 || p.dead || this.cleared) return;
+    p.hp = Math.max(0, p.hp - dmg);
+    p.invulnTimer = 0.95;
+    p.hurtTimer = 0.28;
+    p.vy = -175;
+    if (knockDir !== 0) p.vx = knockDir * 140;
+    this.spawnFloat(p.x, p.y - 30, `-${dmg}`, "#ff3366");
+    this.addShake(3.2, 0.16);
+    this.callbacks.onSfx("hurt");
+
+    if (p.hp <= 0) {
+      p.dead = true;
+      p.deadTimer = 0;
+      this.callbacks.onSfx("die");
+      this.emitHud(true);
+    }
+  }
+
+  private updateEnemies(dt: number): void {
+    const p = this.player;
+    for (const e of this.enemies) {
+      e.animTime += dt;
+      if (e.state === "dead") {
+        e.deadTimer += dt;
+        continue;
+      }
+
+      if (e.state === "hurt") {
+        e.stateTimer -= dt;
+        e.x += e.vx * dt;
+        e.vx *= 0.85;
+        if (e.stateTimer <= 0) e.state = "patrol";
+      } else if (e.kind === "flyer") {
+        e.x += e.facing * 52 * dt;
+        e.y = e.baseY + Math.sin(e.animTime * 3.1) * 16;
+        if (e.x < e.minX) e.facing = 1;
+        if (e.x > e.maxX) e.facing = -1;
+      } else if (e.kind === "grenade") {
+        // Patrol slowly and lob pink grenades when player is nearby
+        const dist = Math.abs(p.x - e.x);
+        if (dist < 220 && !p.dead) {
+          e.facing = p.x > e.x ? 1 : -1;
+          e.attackCd -= dt;
+          if (e.attackCd <= 0) {
+            e.attackCd = 2.4;
+            e.state = "attack";
+            e.stateTimer = 0.35;
+            this.projectiles.push({
+              x: e.x + e.facing * 8,
+              y: e.y - 16,
+              vx: e.facing * Math.min(130, Math.max(55, dist * 0.72)),
+              vy: -170,
+              radius: 6,
+              fromPlayer: false,
+              kind: "grenade",
+              dmg: 1,
+              gravity: 390,
+              life: 2.0,
+              pierce: false,
+              hitIds: new Set(),
+            });
+          }
+        } else {
+          e.x += e.facing * 24 * dt;
+          if (e.x < e.minX) e.facing = 1;
+          if (e.x > e.maxX) e.facing = -1;
+        }
+        if (e.state === "attack") {
+          e.stateTimer -= dt;
+          if (e.stateTimer <= 0) e.state = "patrol";
+        }
+      } else {
+        // Slime & Biped
+        const speed = e.kind === "biped" ? 50 : 30;
+        e.x += e.facing * speed * dt;
+        if (e.x < e.minX) e.facing = 1;
+        if (e.x > e.maxX) e.facing = -1;
+      }
+
+      // Contact damage with player
+      if (
+        !p.dead &&
+        Math.abs(p.x - e.x) < (p.w + e.w) * 0.42 &&
+        p.y > e.y - e.h + 2 &&
+        p.y - p.h < e.y - 2
+      ) {
+        this.hurtPlayer(1, p.x < e.x ? -1 : 1);
+      }
+    }
+  }
+
+  private updateBoss(dt: number): void {
+    const b = this.boss;
+    const p = this.player;
+    if (!b || b.defeated) {
+      if (b && b.defeated) b.defeatTimer += dt;
+      return;
+    }
+
+    b.animTime += dt;
+    if (b.hitFlash > 0) b.hitFlash = Math.max(0, b.hitFlash - dt);
+
+    if (!b.active) {
+      if (p.x >= b.arenaMinX + 44) {
+        b.active = true;
+        b.state = "roar";
+        b.stateTimer = 0.9;
+        this.showBanner(`BOSS: ${b.name}!`, 2.0);
+        this.addShake(3.2, 0.35);
+        this.callbacks.onSfx("boss");
+      }
+      return;
+    }
+
+    b.facing = p.x < b.x ? -1 : 1;
+    b.stateTimer -= dt;
+    const speedBoost = b.phase === 2 ? 1.38 : 1;
+
+    if (b.state === "idle" || b.state === "roar") {
+      if (b.stateTimer <= 0) {
+        b.attackCycle = (b.attackCycle + 1) % 3;
+        if (b.attackCycle === 0) {
+          b.state = "attack";
+          b.stateTimer = 0.8;
+          // Fire radial / fan burst of boss projectiles
+          const count = b.phase === 2 ? 4 : 3;
+          for (let i = 0; i < count; i++) {
+            const spread = -0.32 + (i / (count - 1)) * 0.64;
+            const dx = p.x - b.x;
+            const dy = p.y - 18 - (b.y - 42);
+            const baseAng = Math.atan2(dy, dx) + spread;
+            const spd = b.phase === 2 ? 168 : 140;
+            this.projectiles.push({
+              x: b.x + b.facing * 20,
+              y: b.y - 42,
+              vx: Math.cos(baseAng) * spd,
