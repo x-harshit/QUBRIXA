@@ -476,3 +476,481 @@ const QubrixaArcade: React.FC = () => {
         const cur = activeGameRef.current;
         if (cur) {
           loadHouseGameSource(cur.genre).then((houseSrc) => {
+            cartRef.current?.load(houseSrc, cur.card).catch(() => {});
+          });
+        }
+      },
+    });
+    cartRef.current = cart;
+
+    let disposed = false;
+    stage.init().then(async () => {
+      if (disposed) return;
+      const glCanvas = container.querySelector("canvas");
+      if (glCanvas) {
+        glCanvas.id = "gl";
+      }
+
+      if (isUvTest) {
+        stage.applyUvTestCard();
+        return;
+      }
+
+      if (isBench) {
+        const res = await stage.runBenchmark();
+        window.__BENCH_RESULT__ = res;
+        setBenchDone(true);
+        return;
+      }
+
+      if (typeof document !== "undefined" && document.fonts?.ready) {
+        await Promise.race([
+          document.fonts.ready,
+          new Promise((r) => setTimeout(r, 350)),
+        ]);
+      }
+      requestAnimationFrame(() => {
+        if (!disposed) setStageReady(true);
+      });
+    });
+
+    return () => {
+      disposed = true;
+      if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+      if (pulseTimerRef.current) clearTimeout(pulseTimerRef.current);
+      cart.destroy();
+      stage.destroy();
+      stageRef.current = null;
+      cartRef.current = null;
+    };
+  }, [isBench, isUvTest]);
+
+  // Sync Homescreen game preview onto the cursor-reactive 3D arcade cabinet
+  useEffect(() => {
+    if (isUvTest || isBench) return;
+    const stage = stageRef.current;
+    if (!stage || !stageReady || appState !== "home") return;
+    const target = library[activeGameIdx] || library[0];
+    stage.setStepCamera("attract");
+    stage.useAttractScreen(true);
+    if (target) {
+      stage
+        .applyCardSkin(
+          target.card,
+          {
+            bannerUrl: target.skin.marqueeUrl,
+            sideUrl: target.skin.sideUrl,
+            attractUrl: target.skin.attractUrl,
+          },
+          { instant: true }
+        )
+        .catch(() => {});
+      stage.setPreviewState({
+        step: "play",
+        genre: target.genre,
+        buildTitle: target.title,
+      });
+    }
+  }, [isUvTest, isBench, stageReady, appState, library, activeGameIdx]);
+
+  // Automatically boot selected cartridge if entering Play mode directly
+  useEffect(() => {
+    if (isUvTest || isBench) return;
+    if (!stageReady || appState !== "play") return;
+    if (cartBootedRef.current) return;
+    const target = library[activeGameIdx] || library[0];
+    if (!target) return;
+    bootGameInCart(target);
+  }, [isUvTest, isBench, stageReady, appState, library, activeGameIdx, bootGameInCart]);
+
+  // Pause CartHost automatically when browser tab is hidden
+  useEffect(() => {
+    const onVisChange = () => {
+      if (document.hidden) {
+        cartRef.current?.pause();
+      } else if (appState === "play" && !showSettingsRef.current) {
+        cartRef.current?.resume();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisChange);
+    return () => document.removeEventListener("visibilitychange", onVisChange);
+  }, [appState]);
+
+  // Switch between unlocked arcade games
+  const handleSwitch = useCallback(
+    async (dir: 1 | -1) => {
+      if (library.length === 0 || isSwitchingRef.current) return;
+      const unlockedList = library.filter(
+        (g) => g.level <= 1 || progressionRef.current.unlockedIds.includes(g.id)
+      );
+      if (unlockedList.length <= 1) return;
+
+      isSwitchingRef.current = true;
+      try {
+        humController.playChime("poweroff");
+        cartRef.current?.pause();
+
+        const curItem = library[activeGameIdx] || unlockedList[0];
+        const curUnlockedPos = Math.max(
+          0,
+          unlockedList.findIndex((g) => g.id === curItem?.id)
+        );
+        const nextUnlockedPos =
+          (curUnlockedPos + dir + unlockedList.length) % unlockedList.length;
+        const toGame = unlockedList[nextUnlockedPos];
+        const toIdx = library.findIndex((g) => g.id === toGame.id);
+
+        setSwitchDir(dir);
+        setSwitchTargetIdx(toIdx >= 0 ? toIdx : 0);
+        modalPausedCartRef.current = false;
+        setShowSettings(false);
+        setAppState("switch");
+
+        const stage = stageRef.current;
+        if (stage && toGame) {
+          stage.setStepCamera("switch");
+          stage.useAttractScreen(true);
+          const toSkin = getHouseSkinForCard(toGame.card);
+          await stage.startSwitchTransition({
+            marquee: toSkin.marqueeCanvas,
+            side: toSkin.sideCanvas,
+            trim: toGame.skin.trimColor || toSkin.trim,
+            body: toGame.skin.bodyColor || toSkin.body,
+            btn: toSkin.btn,
+          });
+        } else {
+          await new Promise((r) => setTimeout(r, 850));
+        }
+
+        setActiveGameIdx(toIdx >= 0 ? toIdx : 0);
+        humController.playChime("poweron");
+        setAppState("play");
+        if (toGame) {
+          await bootGameInCart(toGame);
+        }
+      } finally {
+        isSwitchingRef.current = false;
+      }
+    },
+    [library, activeGameIdx, bootGameInCart]
+  );
+
+  // 60 Hz input polling (Keyboard + Gamepad + Touch) during Play
+  useEffect(() => {
+    if (appState !== "play") return;
+
+    let rafId = 0;
+    let lastTick = performance.now();
+
+    const loop = (now: number) => {
+      rafId = requestAnimationFrame(loop);
+      const dt = now - lastTick;
+      if (dt < 14) return;
+      lastTick = now;
+
+      let gpLeft = false;
+      let gpRight = false;
+      let gpUp = false;
+      let gpDown = false;
+      let gpA = false;
+      let gpB = false;
+      let gpStart = false;
+
+      if (typeof navigator !== "undefined" && navigator.getGamepads) {
+        try {
+          const pad = navigator.getGamepads()[0];
+          if (pad) {
+            const axX = pad.axes[0] || 0;
+            const axY = pad.axes[1] || 0;
+            gpLeft = Boolean(pad.buttons[14]?.pressed) || axX < -0.35;
+            gpRight = Boolean(pad.buttons[15]?.pressed) || axX > 0.35;
+            gpUp = Boolean(pad.buttons[12]?.pressed) || axY < -0.35;
+            gpDown = Boolean(pad.buttons[13]?.pressed) || axY > 0.35;
+            gpA = Boolean(pad.buttons[0]?.pressed);
+            gpB = Boolean(pad.buttons[1]?.pressed);
+            gpStart = Boolean(pad.buttons[9]?.pressed);
+
+            const l1 = Boolean(pad.buttons[4]?.pressed);
+            const r1 = Boolean(pad.buttons[5]?.pressed);
+            if (l1 && !prevGamepadButtonsRef.current[0]) {
+              handleSwitch(-1);
+            } else if (r1 && !prevGamepadButtonsRef.current[1]) {
+              handleSwitch(1);
+            }
+            prevGamepadButtonsRef.current = [l1, r1];
+          }
+        } catch {
+          // ignore gamepad permission issues
+        }
+      }
+
+      const k = keyStateRef.current;
+      const t = touchStateRef.current;
+      const synthStart = now < syntheticStartUntilRef.current;
+
+      if (gpStart && isGameOverRef.current) {
+        setIsGameOver(false);
+        setLiveScore(0);
+      }
+
+      const combined: CartInputState = {
+        left: k.left || t.left || gpLeft,
+        right: k.right || t.right || gpRight,
+        up: k.up || t.up || gpUp,
+        down: k.down || t.down || gpDown,
+        a: k.a || t.a || gpA,
+        b: k.b || t.b || gpB,
+        start: k.start || t.start || gpStart || synthStart,
+      };
+
+      cartRef.current?.tick(Math.min(33, dt), combined);
+    };
+
+    rafId = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(rafId);
+  }, [appState, handleSwitch]);
+
+  // Launch selected unlocked game from Homescreen into Play mode
+  const handleLaunchFromHome = useCallback(
+    async (idx?: number) => {
+      let items = library;
+      if (items.length === 0) {
+        items = await loadGameLibrary();
+        setLibrary(items);
+      }
+      if (items.length === 0) return;
+      const targetIdx =
+        typeof idx === "number" && idx >= 0 && idx < items.length
+          ? idx
+          : activeGameIdx >= 0 && activeGameIdx < items.length
+          ? activeGameIdx
+          : 0;
+      const chosen = items[targetIdx] || items[0];
+      if (!chosen) return;
+      const unlocked =
+        chosen.level <= 1 ||
+        progressionRef.current.unlockedIds.includes(chosen.id);
+      if (!unlocked) {
+        humController.playChime("click");
+        return;
+      }
+      humController.playChime("coin");
+      modalPausedCartRef.current = false;
+      setUnlockNotice(null);
+      setShowSettings(false);
+      setActiveGameIdx(targetIdx);
+      setAppState("play");
+      await bootGameInCart(chosen);
+    },
+    [library, activeGameIdx, bootGameInCart]
+  );
+
+  // Enter Story Mode adventure (pausing Arcade CartHost cleanly)
+  const handleEnterStory = useCallback(() => {
+    humController.playChime("coin");
+    bootSeqRef.current += 1;
+    cartRef.current?.pause();
+    modalPausedCartRef.current = false;
+    setShowSettings(false);
+    setUnlockNotice(null);
+    setAppState("story");
+  }, []);
+
+  // Return from Play / Switch / Story back to the cursor-reactive Main Menu
+  const handleBackToHome = useCallback(() => {
+    humController.playChime("select");
+    bootSeqRef.current += 1;
+    cartBootedRef.current = false;
+    modalPausedCartRef.current = false;
+    setIsGameOver(false);
+    setLiveScore(0);
+    setShowSettings(false);
+    cartRef.current?.pause();
+    const stage = stageRef.current;
+    const cur = activeGameRef.current;
+    if (stage) {
+      stage.useAttractScreen(true);
+      stage.setStepCamera("attract");
+      if (cur) {
+        stage
+          .applyCardSkin(
+            cur.card,
+            {
+              bannerUrl: cur.skin.marqueeUrl,
+              sideUrl: cur.skin.sideUrl,
+              attractUrl: cur.skin.attractUrl,
+            },
+            { instant: true }
+          )
+          .catch(() => {});
+      }
+    }
+    setAppState("home");
+  }, []);
+
+  const handleOpenSettings = useCallback(() => {
+    humController.playChime("select");
+    if (appStateRef.current === "play") {
+      cartRef.current?.pause();
+      modalPausedCartRef.current = true;
+    }
+    setShowSettings(true);
+  }, []);
+
+  const handleCloseSettings = useCallback(() => {
+    humController.playChime("click");
+    setShowSettings(false);
+    if (modalPausedCartRef.current) {
+      modalPausedCartRef.current = false;
+      if (appStateRef.current === "play") {
+        cartRef.current?.resume();
+      }
+    }
+  }, []);
+
+  const handleToggleParallax = useCallback(() => {
+    humController.playChime("select");
+    setParallaxEnabled((prev) => {
+      const next = !prev;
+      stageRef.current?.setParallaxEnabled(next);
+      return next;
+    });
+  }, []);
+
+  const handleTogglePaletteSnap = useCallback(() => {
+    humController.playChime("select");
+    setPaletteSnapEnabled((prev) => {
+      const next = !prev;
+      stageRef.current?.setPaletteSnapEnabled(next);
+      return next;
+    });
+  }, []);
+
+
+
+
+  // Restart round when START -> button is pressed on Game Over
+  const handlePressStart = useCallback(() => {
+    setIsGameOver(false);
+    setLiveScore(0);
+    humController.playChime("coin");
+    stageRef.current?.pressCabinetButton("enter");
+    cartRef.current?.resume();
+    syntheticStartUntilRef.current = performance.now() + 260;
+    if (!cartBootedRef.current && activeGameRef.current) {
+      bootGameInCart(activeGameRef.current);
+      return;
+    }
+    cartRef.current?.tick(16.67, {
+      left: false,
+      right: false,
+      up: false,
+      down: false,
+      a: false,
+      b: false,
+      start: true,
+    });
+  }, [bootGameInCart]);
+
+  // Global keyboard listener for Home, Play, Switch, and Menu Modal
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target?.tagName === "INPUT" || target?.tagName === "TEXTAREA";
+
+      if (showSettingsRef.current) {
+        if (e.key === "Escape" || (!inInput && e.key.toLowerCase() === "m")) {
+          e.preventDefault();
+          handleCloseSettings();
+        }
+        return;
+      }
+
+      if (appState === "story") {
+        return;
+      }
+
+      if (!inInput && (e.key.toLowerCase() === "m" || (e.key.toLowerCase() === "p" && appState === "play"))) {
+        e.preventDefault();
+        handleOpenSettings();
+        return;
+      }
+
+      if (appState === "home") {
+        if (inInput) return;
+        const k = e.key.toLowerCase();
+        if (k === "arrowleft" || k === "a" || e.key === "[") {
+          e.preventDefault();
+          if (library.length > 0) {
+            humController.playChime("select");
+            setActiveGameIdx((prev) => (prev - 1 + library.length) % library.length);
+          }
+          return;
+        }
+        if (k === "arrowright" || k === "d" || e.key === "]") {
+          e.preventDefault();
+          if (library.length > 0) {
+            humController.playChime("select");
+            setActiveGameIdx((prev) => (prev + 1) % library.length);
+          }
+          return;
+        }
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          handleLaunchFromHome();
+          return;
+        }
+        return;
+      }
+
+      if (appState === "switch") {
+        if (e.key === "[" || e.key === "ArrowLeft") {
+          e.preventDefault();
+          handleSwitch(-1);
+        } else if (e.key === "]" || e.key === "ArrowRight") {
+          e.preventDefault();
+          handleSwitch(1);
+        } else if (e.key === "Escape") {
+          if (!isSwitchingRef.current) {
+            handleBackToHome();
+          }
+        }
+        return;
+      }
+
+      if (appState === "play") {
+        if (inInput) return;
+        stageRef.current?.pressCabinetButton(e.key);
+        const k = e.key.toLowerCase();
+
+        if (!cartBootedRef.current && activeGameRef.current) {
+          bootGameInCart(activeGameRef.current);
+        }
+
+        if (e.key === "[") {
+          e.preventDefault();
+          handleSwitch(-1);
+          return;
+        }
+        if (e.key === "]") {
+          e.preventDefault();
+          handleSwitch(1);
+          return;
+        }
+        if (e.key === "Escape") {
+          e.preventDefault();
+          handleBackToHome();
+          return;
+        }
+
+        if (applyCartKeyInput(keyStateRef.current, k, true)) {
+          if (k === "enter" && isGameOverRef.current) {
+            setIsGameOver(false);
+            setLiveScore(0);
+          }
+          e.preventDefault();
+        }
+      }
+    };
+
