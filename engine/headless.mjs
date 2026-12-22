@@ -1464,3 +1464,736 @@ export function createCartRunner({
 
     for (let y = 0; y < H; y++) {
       const srcY = y - sy;
+      const outRow = y * W * 4;
+      if (srcY < 0 || srcY >= H) {
+        for (let x = 0; x < W; x++) {
+          const o = outRow + x * 4;
+          targetUint8Array[o] = bgR;
+          targetUint8Array[o + 1] = bgG;
+          targetUint8Array[o + 2] = bgB;
+          targetUint8Array[o + 3] = 255;
+        }
+        continue;
+      }
+      const srcRow = srcY * W;
+      for (let x = 0; x < W; x++) {
+        const srcX = x - sx;
+        const o = outRow + x * 4;
+        if (srcX < 0 || srcX >= W) {
+          targetUint8Array[o] = bgR;
+          targetUint8Array[o + 1] = bgG;
+          targetUint8Array[o + 2] = bgB;
+          targetUint8Array[o + 3] = 255;
+        } else {
+          const c = (fb[srcRow + srcX] & 31) * 4;
+          targetUint8Array[o] = PALETTE_RGBA[c];
+          targetUint8Array[o + 1] = PALETTE_RGBA[c + 1];
+          targetUint8Array[o + 2] = PALETTE_RGBA[c + 2];
+          targetUint8Array[o + 3] = 255;
+        }
+      }
+    }
+  }
+
+  return {
+    setCreateFn(fn) {
+      if (typeof fn !== "function") {
+        throw new Error("Game module does not export create(engine, card) function");
+      }
+      createFn = fn;
+      mode = "title";
+      frameCount = 0;
+      renderFrame();
+    },
+    startRound() {
+      startNewRound();
+    },
+    stepTick(input) {
+      stepOneTick(input);
+    },
+    render() {
+      renderFrame();
+    },
+    writeRgba,
+    getFramebuffer() {
+      return fb;
+    },
+    getState() {
+      return {
+        mode,
+        paused,
+        frame: frameCount,
+        time: frameCount / 60,
+        score: scoreVal,
+        collected: collectedRun,
+        best: bestScore,
+        lives: livesVal,
+        gameOverReason,
+        violations,
+        stats,
+      };
+    },
+    setPaused(p) {
+      paused = Boolean(p);
+    },
+    reset() {
+      mode = "title";
+      paused = false;
+      frameCount = 0;
+      scoreVal = 0;
+      collectedRun = 0;
+      livesVal = 3;
+      gameOverReason = "";
+      shakeFrames = 0;
+      shakePx = 0;
+      flashFrames = 0;
+      hitstopFrames = 0;
+      hudPulseFrames = 0;
+      particles = [];
+      popups = [];
+      palMap = null;
+      renderFrame();
+    },
+  };
+}
+// END INLINED RUNTIME
+
+// Minimal pure-JS PNG encoder using node:zlib
+function encodePng(width, height, rgbaData) {
+  const raw = Buffer.alloc((width * 4 + 1) * height);
+  for (let y = 0; y < height; y++) {
+    const rowStart = y * (width * 4 + 1);
+    raw[rowStart] = 0; // filter type 0
+    for (let x = 0; x < width * 4; x++) {
+      raw[rowStart + 1 + x] = rgbaData[y * width * 4 + x];
+    }
+  }
+  const compressed = zlib.deflateSync(raw);
+
+  const crcTable = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) {
+      c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    crcTable[n] = c >>> 0;
+  }
+
+  function crc32(buf) {
+    let c = 0xffffffff;
+    for (let i = 0; i < buf.length; i++) {
+      c = crcTable[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+    }
+    return (c ^ 0xffffffff) >>> 0;
+  }
+
+  function chunk(type, data) {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length, 0);
+    const typeBuf = Buffer.from(type, "ascii");
+    const crcBuf = Buffer.alloc(4);
+    crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])), 0);
+    return Buffer.concat([len, typeBuf, data, crcBuf]);
+  }
+
+  const sig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 6; // RGBA
+  ihdr[10] = 0;
+  ihdr[11] = 0;
+  ihdr[12] = 0;
+
+  return Buffer.concat([
+    sig,
+    chunk("IHDR", ihdr),
+    chunk("IDAT", compressed),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+function fbToRgba(fb) {
+  const rgba = new Uint8Array(W * H * 4);
+  for (let i = 0; i < W * H; i++) {
+    const c = (fb[i] & 31) * 4;
+    rgba[i * 4 + 0] = PALETTE_RGBA[c + 0];
+    rgba[i * 4 + 1] = PALETTE_RGBA[c + 1];
+    rgba[i * 4 + 2] = PALETTE_RGBA[c + 2];
+    rgba[i * 4 + 3] = 255;
+  }
+  return rgba;
+}
+
+function countDistinctColors(fb) {
+  let mask = 0;
+  for (let i = 0; i < fb.length; i++) {
+    mask |= 1 << (fb[i] & 31);
+  }
+  let count = 0;
+  while (mask) {
+    mask &= mask - 1;
+    count++;
+  }
+  return count;
+}
+
+function formatStackLocation(stack, defaultFile = "game.js") {
+  if (!stack || typeof stack !== "string") return "";
+  const lines = stack.split(/\r?\n/);
+  for (const line of lines) {
+    const m = line.match(/([A-Za-z0-9_.-]+\.m?js|evalmachine\.<anonymous>):(\d+)(?::(\d+))?/);
+    if (m) {
+      const file = m[1] === "evalmachine.<anonymous>" ? defaultFile : m[1];
+      if (file === "headless.mjs" || file === "prelude.js") continue;
+      const col = m[3] ? `:${m[3]}` : "";
+      return ` (${file}:${m[2]}${col})`;
+    }
+  }
+  return "";
+}
+
+function loadModuleInVm(source, filename) {
+  let transformed = source
+    .replace(/export\s+default\s+function\s+(\w+)/g, "function $1")
+    .replace(/export\s+default\s+function\s*\(/g, "function __default(")
+    .replace(/export\s+function\s+(\w+)/g, "function $1")
+    .replace(/export\s+const\s+/g, "const ")
+    .replace(/export\s+let\s+/g, "let ")
+    .replace(/export\s+var\s+/g, "var ")
+    .replace(/export\s*\{[^}]*\}\s*;?/g, "");
+
+  transformed += `\n;globalThis.__exports = { create: typeof create !== "undefined" ? create : typeof __default !== "undefined" ? __default : undefined, boot: typeof boot !== "undefined" ? boot : undefined };`;
+
+  const logs = [];
+  const sandbox = {
+    Math: Object.create(Math),
+    Number,
+    String,
+    Boolean,
+    Array,
+    Object,
+    Map,
+    Set,
+    WeakMap,
+    WeakSet,
+    RegExp,
+    Error,
+    TypeError,
+    RangeError,
+    SyntaxError,
+    Promise,
+    Symbol,
+    JSON,
+    parseInt,
+    parseFloat,
+    isNaN,
+    isFinite,
+    Uint8Array,
+    Int8Array,
+    Uint16Array,
+    Int16Array,
+    Uint32Array,
+    Int32Array,
+    Float32Array,
+    Float64Array,
+    Uint8ClampedArray,
+    ArrayBuffer,
+    DataView,
+    console: {
+      log: (...a) => logs.push(a.map(String).join(" ")),
+      warn: (...a) => logs.push(a.map(String).join(" ")),
+      error: (...a) => logs.push(a.map(String).join(" ")),
+    },
+  };
+  try {
+    delete sandbox.Math.random;
+  } catch {}
+
+  const context = vm.createContext(sandbox);
+  const prelude = `
+    delete Math.random;
+    for (const k of ["Date", "eval", "Function", "setTimeout", "setInterval", "fetch", "WebSocket", "XMLHttpRequest", "window", "document"]) {
+      try { Object.defineProperty(globalThis, k, { value: undefined, writable: false, configurable: true }); } catch {}
+    }
+  `;
+  vm.runInContext(prelude, context, { filename: "prelude.js", timeout: 500 });
+  vm.runInContext(transformed, context, { filename, timeout: 1000 });
+  return { exports: sandbox.__exports || {}, logs };
+}
+
+function makeBootAdapter(bootFn) {
+  return function createFromBoot(engine, card, gfx) {
+    const rng = {
+      next: () => engine.rng(),
+      int: (lo, hi) => engine.rngInt(lo, hi),
+      float: (lo = 0, hi = 1) => lo + engine.rng() * (hi - lo),
+      pick: (arr) => arr[engine.rngInt(0, arr.length - 1)],
+      chance: (p = 0.5) => engine.rng() < p,
+    };
+    const sfx = {
+      blip: () => engine.sfx("select"),
+      jump: () => engine.sfx("jump"),
+      hit: () => engine.sfx("hit"),
+      coin: () => engine.sfx("coin"),
+      boom: () => engine.sfx("explode"),
+      win: () => engine.sfx("win"),
+      lose: () => engine.sfx("lose"),
+      shoot: () => engine.sfx("shoot"),
+      powerup: () => engine.sfx("powerup"),
+    };
+    const clock = {
+      get tick() { return engine.frame; },
+      get ms() { return engine.time * 1000; },
+      get dt() { return 16.6667; },
+    };
+    const inst = bootFn({ gfx, sfx, rng, clock, card });
+    return {
+      update(dt, input) {
+        inst.tick(input, dt * 1000);
+      },
+      draw() {},
+      score: () => (typeof inst.score === "function" ? inst.score() : 0),
+    };
+  };
+}
+
+function defaultCardForFile(filePath) {
+  const base = path.basename(filePath, ".js").toLowerCase();
+  const genres = ["runner", "shooter", "maze", "breakout", "platformer", "dodger"];
+  const genre = genres.includes(base) ? base : "runner";
+  return {
+    title: "QUBRIXA TEST",
+    tagline: "arcade test cart",
+    player_name: "player 1",
+    genre,
+    vibe: "sunset",
+    hero: { description: "a small orange fox in a blue scarf", short: "fox" },
+    enemies: [{ description: "rolling boulders", behaviour: "roll fast" }],
+    collectible: "stars",
+    mechanics: ["double jump", "B: scarf dash"],
+    win_lose: "survive and collect stars",
+    art: { scene: "sunset hills", hero_pose: "leaping" },
+    safety: { ok: true },
+    palette: { bg: "#7E2553", fg: "#FF6C24", accent1: "#FFA300", accent2: "#FFEC27", ui: "#FFF1E8" },
+    engine_palette: { bg: 2, fg: 25, accent1: 9, accent2: 10, ui: 7 },
+    id: "c_test",
+    seed: 7,
+  };
+}
+
+function parseCli(argv) {
+  const positional = [];
+  let cardPath = null;
+  let policy = null;
+  let seconds = 60;
+  let seed = 7;
+  let outDir = null;
+  let requireScore = true;
+
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--card" && argv[i + 1]) {
+      cardPath = argv[++i];
+    } else if (a === "--policy" && argv[i + 1]) {
+      policy = argv[++i];
+    } else if (a === "--seconds" && argv[i + 1]) {
+      seconds = Number(argv[++i]) || 60;
+    } else if (a === "--seed" && argv[i + 1]) {
+      seed = Number(argv[++i]) || 7;
+    } else if (a === "--out" && argv[i + 1]) {
+      outDir = argv[++i];
+    } else if (a === "--require-score") {
+      requireScore = true;
+    } else if (!a.startsWith("--")) {
+      positional.push(a);
+    }
+  }
+
+  const cartPath = positional[0];
+  if (!cardPath && positional[1]) {
+    cardPath = positional[1];
+  }
+
+  return { cartPath, cardPath, policy, seconds, seed, outDir, requireScore };
+}
+
+function runQuickVerification(cartPath, card, seed, source, lineCount, createFn) {
+  const t0 = performance.now();
+  const baseName = path.basename(cartPath);
+  const runner = createCartRunner({ card, seed });
+  runner.setCreateFn(createFn);
+
+  // Step 2 ticks: first { start: true } to transition from title -> playing,
+  // then {} so at least one playing update+draw runs before measuring initColors
+  runner.stepTick({ start: true });
+  runner.stepTick({});
+  runner.render();
+
+  const initSt = runner.getState();
+  if (initSt.violations.exceptions.length > 0) {
+    const ex = initSt.violations.exceptions[0];
+    const loc = formatStackLocation(ex.stack, baseName);
+    return { ok: false, reason: `Runtime exception in ${ex.phase}${loc}: ${ex.message}` };
+  }
+
+  const initFb = new Uint8Array(runner.getFramebuffer());
+  const initColors = countDistinctColors(initFb);
+  if (initColors < 2) {
+    return {
+      ok: false,
+      reason: `Initial framebuffer after start is blank (${initColors} distinct colour(s), expected >= 2)`,
+    };
+  }
+
+  let peakColors = initColors;
+  let playfieldChanged = false;
+  let maxScore = initSt.score;
+
+  // 60 ticks gentle/idle + 300 ticks active scripted play = 360 ticks
+  for (let tick = 0; tick < 360; tick++) {
+    let input;
+    if (tick < 60) {
+      // Gentle start: tap right/a/b so breakout launches and maze/runner begin moving
+      input = {
+        left: false,
+        right: tick >= 10 && tick < 45,
+        up: tick === 15 || tick === 35,
+        down: false,
+        a: tick === 5 || tick === 25,
+        b: tick === 12 || tick === 32,
+        start: false,
+      };
+    } else {
+      const phase = tick - 60;
+      const cycle = phase % 80;
+      input = {
+        left: cycle >= 50 && cycle < 75,
+        right: cycle < 45,
+        up: phase % 18 < 6,
+        down: phase % 40 >= 30 && phase % 40 < 36,
+        a: phase % 10 < 3,
+        b: phase % 20 >= 10 && phase % 20 < 13,
+        start: false,
+      };
+    }
+
+    runner.stepTick(input);
+    runner.render();
+    const st = runner.getState();
+    if (st.score > maxScore) maxScore = st.score;
+
+    const curFb = runner.getFramebuffer();
+    if ((tick & 7) === 0 || tick === 359) {
+      const cCount = countDistinctColors(curFb);
+      if (cCount > peakColors) peakColors = cCount;
+    }
+    if (!playfieldChanged && ((tick & 3) === 0 || tick === 359)) {
+      for (let i = 20 * W; i < W * H; i++) {
+        if (curFb[i] !== initFb[i]) {
+          playfieldChanged = true;
+          break;
+        }
+      }
+    }
+
+    if (st.violations.exceptions.length > 0) {
+      const ex = st.violations.exceptions[0];
+      const loc = formatStackLocation(ex.stack, baseName);
+      return { ok: false, reason: `Runtime exception in ${ex.phase}${loc}: ${ex.message}` };
+    }
+    if (performance.now() - t0 > 2000) {
+      return { ok: false, reason: "Exceeded 2000ms wall-clock budget during 360-tick verification" };
+    }
+  }
+
+  const finalState = runner.getState();
+  const finalScore = Math.max(maxScore, finalState.score);
+  const finalColors = Math.max(peakColors, countDistinctColors(runner.getFramebuffer()));
+
+  if (finalState.violations.invalidPaletteIndex) {
+    return { ok: false, reason: "Invalid palette index used (must be 0..31)" };
+  }
+  if (finalColors < 4) {
+    return {
+      ok: false,
+      reason: `Insufficient visual palette depth (${finalColors} distinct colour(s), expected >= 4)`,
+    };
+  }
+  if (finalState.stats && finalState.stats.sprCalls < 1 && finalState.stats.drawCalls < 6) {
+    return {
+      ok: false,
+      reason: "Playfield has neither sprite draws (g.spr) nor entity geometry draws",
+    };
+  }
+  if (!playfieldChanged) {
+    return {
+      ok: false,
+      reason: "No playfield pixel motion detected outside the HUD (y >= 20)",
+    };
+  }
+  if (finalState.mode === "gameover") {
+    return {
+      ok: false,
+      reason: "Game entered gameover within the first 360 frames (6s) of play",
+    };
+  }
+  if (typeof finalScore !== "number" || Number.isNaN(finalScore) || finalScore <= 0) {
+    return {
+      ok: false,
+      reason: `Expected score > 0 after 360 ticks, got ${finalScore}`,
+    };
+  }
+
+  return {
+    ok: true,
+    ticks: 360,
+    colors: finalColors,
+    score: finalScore,
+    lines: lineCount,
+    elapsedMs: Math.round(performance.now() - t0),
+  };
+}
+
+function runPolicyPlaytest(cartPath, card, policy, seconds, seed, outDir, lineCount, createFn) {
+  const runner = createCartRunner({ card, seed });
+  runner.setCreateFn(createFn);
+  const inputRng = createMulberry32((seed ^ 0x9e3779b9) >>> 0);
+
+  // Press START at t = 0
+  runner.stepTick({ start: true });
+  runner.render();
+
+  const totalTicks = Math.max(60, Math.round(seconds * 60));
+  const tickTimes = [];
+  const scoreCurve = [];
+  let fbAt1s = null;
+  let fbAt5s = null;
+  const sheetFrames = {};
+  let gameOverTick = null;
+  let maxScore = 0;
+
+  let curRandomInput = { left: false, right: true, up: false, down: false, a: true, b: false, start: false };
+
+  for (let t = 1; t <= totalTicks; t++) {
+    let input;
+    if (policy === "idle") {
+      input = { left: false, right: false, up: false, down: false, a: false, b: false, start: false };
+    } else if (policy === "hold-right") {
+      input = { left: false, right: true, up: false, down: false, a: t % 12 < 6, b: false, start: false };
+    } else {
+      if (t % 10 === 1) {
+        const r = inputRng();
+        curRandomInput = {
+          left: r < 0.28,
+          right: r >= 0.28 && r < 0.78,
+          up: inputRng() < 0.35,
+          down: inputRng() < 0.2,
+          a: inputRng() < 0.45,
+          b: inputRng() < 0.2,
+          start: false,
+        };
+      }
+      input = curRandomInput;
+    }
+
+    const t0 = performance.now();
+    runner.stepTick(input);
+    runner.render();
+    tickTimes.push(performance.now() - t0);
+
+    const st = runner.getState();
+    if (st.score > maxScore) maxScore = st.score;
+    if (t % 60 === 0) scoreCurve.push(st.score);
+
+    if (st.mode === "gameover" && gameOverTick === null) {
+      gameOverTick = t;
+    }
+
+    if (t === 60) fbAt1s = new Uint8Array(runner.getFramebuffer());
+    if (t === 300) fbAt5s = new Uint8Array(runner.getFramebuffer());
+    if (t === 60 || t === 300 || t === 900 || t === 1800) {
+      sheetFrames[t / 60] = new Uint8Array(runner.getFramebuffer());
+    }
+  }
+
+  const st = runner.getState();
+  const sortedTimes = [...tickTimes].sort((a, b) => a - b);
+  const p95TickMs = sortedTimes[Math.floor(sortedTimes.length * 0.95)] || 0;
+
+  let pixelsChanged1to5 = false;
+  if (fbAt1s && fbAt5s) {
+    for (let i = 20 * W; i < fbAt1s.length; i++) {
+      if (fbAt1s[i] !== fbAt5s[i]) {
+        pixelsChanged1to5 = true;
+        break;
+      }
+    }
+  } else {
+    pixelsChanged1to5 = countDistinctColors(runner.getFramebuffer()) >= 2;
+  }
+
+  const survived5s = gameOverTick === null || gameOverTick >= 300;
+  const reachedGameOver = gameOverTick !== null && gameOverTick <= 120 * 60;
+  const finalColors = countDistinctColors(runner.getFramebuffer());
+
+  const checks = {
+    lineCountOk: lineCount <= 300,
+    noExceptions: st.violations.exceptions.length === 0,
+    validPaletteOnly: !st.violations.invalidPaletteIndex,
+    pixelsChange: pixelsChanged1to5,
+    p95Under4ms: p95TickMs < 4.0,
+    scoreChanges: policy === "random" ? maxScore > 0 : true,
+    survives5s: policy === "idle" || policy === "hold-right" ? survived5s : true,
+    gameOverWithin120s: policy === "idle" ? reachedGameOver : true,
+  };
+
+  const pass = Object.values(checks).every(Boolean);
+  const report = {
+    pass,
+    policy,
+    seconds,
+    seed,
+    lines: lineCount,
+    score: Math.max(maxScore, st.score),
+    colors: finalColors,
+    gameOverAtSec: gameOverTick ? +(gameOverTick / 60).toFixed(2) : null,
+    p95TickMs: +p95TickMs.toFixed(3),
+    checks,
+    exceptions: st.violations.exceptions,
+    scoreCurve,
+  };
+
+  if (outDir) {
+    fs.mkdirSync(outDir, { recursive: true });
+    fs.writeFileSync(path.join(outDir, "report.json"), JSON.stringify(report, null, 2), "utf8");
+    const thumbFb = fbAt5s || runner.getFramebuffer();
+    fs.writeFileSync(path.join(outDir, "thumb.png"), encodePng(W, H, fbToRgba(thumbFb)));
+
+    // 2x2 contact sheet (640x400)
+    const sheetRgba = new Uint8Array(W * 2 * H * 2 * 4);
+    const slots = [
+      { fb: sheetFrames[1] || thumbFb, ox: 0, oy: 0 },
+      { fb: sheetFrames[5] || thumbFb, ox: W, oy: 0 },
+      { fb: sheetFrames[15] || thumbFb, ox: 0, oy: H },
+      { fb: sheetFrames[30] || thumbFb, ox: W, oy: H },
+    ];
+    for (const sl of slots) {
+      const rgba = fbToRgba(sl.fb);
+      for (let y = 0; y < H; y++) {
+        const dstRow = ((sl.oy + y) * (W * 2) + sl.ox) * 4;
+        const srcRow = y * W * 4;
+        sheetRgba.set(rgba.subarray(srcRow, srcRow + W * 4), dstRow);
+      }
+    }
+    fs.writeFileSync(path.join(outDir, "sheet.png"), encodePng(W * 2, H * 2, sheetRgba));
+  }
+
+  return report;
+}
+
+function main() {
+  const { cartPath, cardPath, policy, seconds, seed, outDir } = parseCli(process.argv.slice(2));
+  if (!cartPath) {
+    console.error("Usage: node engine/headless.mjs <cart-path> [card-json-path]");
+    process.exit(1);
+  }
+
+  const resolvedCart = path.resolve(cartPath);
+  if (!fs.existsSync(resolvedCart)) {
+    console.error(`FAIL: Cart file not found: ${resolvedCart}`);
+    process.exit(1);
+  }
+
+  const source = fs.readFileSync(resolvedCart, "utf8");
+  const lineCount = source.replace(/\r?\n$/, "").split(/\r?\n/).length;
+  if (lineCount > 300) {
+    console.error(`FAIL: Cart has ${lineCount} lines, exceeding the 300-line maximum`);
+    process.exit(1);
+  }
+
+  const scan = scanSource(source);
+  if (!scan.ok) {
+    console.error(`FAIL: Static source scan failed: ${scan.issues.join("; ")}`);
+    process.exit(1);
+  }
+
+  let card = defaultCardForFile(resolvedCart);
+  const resolvedCardPath =
+    cardPath && fs.existsSync(path.resolve(cardPath))
+      ? path.resolve(cardPath)
+      : !cardPath && path.basename(resolvedCart) === "game.js" && fs.existsSync("/workspace/card.json")
+        ? "/workspace/card.json"
+        : null;
+  if (resolvedCardPath) {
+    try {
+      const loaded = JSON.parse(fs.readFileSync(resolvedCardPath, "utf8"));
+      card = { ...card, ...loaded, engine_palette: loaded.engine_palette || card.engine_palette };
+    } catch (err) {
+      console.error(`FAIL: Invalid card JSON at ${resolvedCardPath}: ${err.message}`);
+      process.exit(1);
+    }
+  }
+
+  const baseName = path.basename(resolvedCart);
+  let mod;
+  try {
+    mod = loadModuleInVm(source, baseName);
+  } catch (err) {
+    const loc = formatStackLocation(err?.stack, baseName);
+    console.error(`FAIL: Syntax or load error${loc}: ${err?.message || String(err)}`);
+    process.exit(1);
+  }
+
+  let createFn = mod.exports.create;
+  if (typeof createFn !== "function" && typeof mod.exports.boot === "function") {
+    createFn = makeBootAdapter(mod.exports.boot);
+  }
+  if (typeof createFn !== "function") {
+    console.error("FAIL: Cart must export function create(engine, card)");
+    process.exit(1);
+  }
+
+  if (policy) {
+    const report = runPolicyPlaytest(
+      resolvedCart,
+      card,
+      policy,
+      seconds,
+      seed,
+      outDir,
+      lineCount,
+      createFn
+    );
+    console.log(JSON.stringify(report));
+    if (!report.pass) {
+      console.error(`FAIL: Policy '${policy}' failed checks: ${JSON.stringify(report.checks)}`);
+      process.exit(1);
+    }
+    console.log(
+      `PASS: ${Math.round(seconds * 60)} ticks (${policy}), ${report.colors} colours, final score ${report.score}, ${lineCount} lines`
+    );
+    process.exit(0);
+  }
+
+  const res = runQuickVerification(
+    resolvedCart,
+    card,
+    card.seed ?? seed,
+    source,
+    lineCount,
+    createFn
+  );
+  if (!res.ok) {
+    console.error(`FAIL: ${res.reason}`);
+    process.exit(1);
+  }
+
+  console.log(
+    `PASS: ${res.ticks} ticks, ${res.colors} colours, final score ${res.score}, ${res.lines} lines`
+  );
+  process.exit(0);
+}
+
+main();
