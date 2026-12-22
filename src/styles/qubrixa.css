@@ -1,0 +1,704 @@
+/* qubrixa.css — 1990s Retro Pixel-Art Arcade UI powered by Willosuna Retro UI Kit Lite */
+
+:root {
+  --accent: #ffec27;
+  --orange: #ff8a2b;
+  --magenta: #ff3366;
+  --plum: #48213d;
+  --plum-bright: #70335f;
+  --ink: #fff1e8;
+  --panel-ink: #13091f;
+  --panel-dim: #463a66;
+  --dim: rgba(255, 241, 232, 0.72);
+  --bg: #140a0c;
+  --surface: #231017;
+  --surface-deep: #180b11;
+  --pixel: "Press Start 2P", ui-monospace, monospace;
+  --m: "JetBrains Mono", ui-monospace, monospace;
+  --big: 32px;
+  --small: 13px;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--m);
+  -webkit-font-smoothing: none;
+  font-smooth: never;
+}
+
+@media (pointer: fine) {
+  #root,
+  #ui,
+  .boot-loader,
+  .px-modal-backdrop {
+    cursor: url("/assets/aistudio/cursor_fd3c453e.png") 3 2, auto;
+  }
+  button,
+  a,
+  label,
+  input {
+    cursor: url("/assets/aistudio/cursor_fd3c453e.png") 3 2, pointer;
+  }
+}
+
+.px-img {
+  display: block;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+/* 3D Stage & HUD Overlay */
+.stage-wrap {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 1;
+}
+
+canvas#gl,
+.stage-wrap canvas {
+  position: fixed;
+  inset: 0;
+  width: 100vw !important;
+  height: 100vh !important;
+  display: block;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+#ui {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+}
+
+#ui a,
+#ui button,
+#ui input,
+#ui label.field,
+#ui .px-btn,
+#ui .px-slot,
+#ui .px-slot-wide,
+#ui .px-toggle-btn,
+#ui .px-icon-btn,
+#ui .px-modal-backdrop,
+#ui .interactive {
+  pointer-events: auto;
+}
+
+/* Crisp retro dusk backdrop scrim (stepped opacity band, no blurred glass) */
+.scrim {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 46%;
+  background: linear-gradient(
+    to top,
+    rgba(20, 10, 12, 0.88) 0%,
+    rgba(20, 10, 12, 0.56) 52%,
+    rgba(20, 10, 12, 0) 100%
+  );
+  pointer-events: none;
+}
+
+.state {
+  display: none;
+}
+
+#ui[data-state="home"] .s-home,
+#ui[data-state="create"] .s-create,
+#ui[data-state="build"] .s-build,
+#ui[data-state="play"] .s-play,
+#ui[data-state="switch"] .s-switch {
+  display: block;
+}
+
+#ui[data-state="play"] .scrim {
+  display: none;
+}
+
+/* ---------------- Permanent Top Arcade Bar ---------------- */
+.top-bar {
+  position: absolute;
+  top: 24px;
+  left: 28px;
+  right: 28px;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  pointer-events: none;
+}
+
+.wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  height: 44px;
+  padding: 0 14px;
+  background: var(--surface);
+  border: 3px solid var(--plum);
+  box-shadow: 0 4px 0 #0a0407, inset 0 2px 0 rgba(255, 236, 39, 0.16);
+  font: 400 13px/1 var(--pixel);
+  letter-spacing: 0.04em;
+  color: var(--accent);
+  text-shadow: 0 2px 0 #0a0407;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.top-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.px-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 10px;
+  background: var(--surface);
+  border: 3px solid var(--plum);
+  box-shadow: 0 4px 0 #0a0407, inset 0 2px 0 rgba(255, 241, 232, 0.1);
+  color: var(--ink);
+  font: 400 10px/1 var(--pixel);
+  letter-spacing: 0.04em;
+  transition: transform 0.08s steps(2);
+}
+
+.px-toggle-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.px-toggle-btn:active {
+  transform: translateY(2px);
+  box-shadow: 0 2px 0 #0a0407;
+}
+
+.px-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 12px;
+  background: var(--surface);
+  border: 3px solid var(--plum);
+  box-shadow: 0 4px 0 #0a0407, inset 0 2px 0 rgba(255, 241, 232, 0.1);
+  color: var(--ink);
+  font: 400 10px/1 var(--pixel);
+  transition: transform 0.08s steps(2);
+}
+
+.px-icon-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.px-icon-btn:active {
+  transform: translateY(2px);
+  box-shadow: 0 2px 0 #0a0407;
+}
+
+/* ---------------- Retro UI Kit 9-Slice Buttons & Slots ---------------- */
+.px-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 54px;
+  padding: 0 14px;
+  background: transparent;
+  border-style: solid;
+  border-width: 14px 18px;
+  border-image-source: url("/assets/aistudio/button_pink_normal_23704d76.png");
+  border-image-slice: 24 fill;
+  border-image-repeat: stretch;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  color: var(--ink);
+  font: 400 12px/1 var(--pixel);
+  letter-spacing: 0.03em;
+  text-shadow: 0 2px 0 #6b0f2c;
+  white-space: nowrap;
+  text-decoration: none;
+  transition: transform 0.06s steps(2);
+}
+
+.px-btn:hover:not(:disabled) {
+  border-image-source: url("/assets/aistudio/button_pink_hover_05ecc69c.png");
+}
+
+.px-btn:active:not(:disabled) {
+  border-image-source: url("/assets/aistudio/button_pink_pressed_a3833831.png");
+  transform: translateY(2px);
+}
+
+.px-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.px-btn-sm {
+  min-height: 44px;
+  border-width: 10px 14px;
+  padding: 0 10px;
+  font-size: 10px;
+}
+
+/* Square 88x92 Willosuna Inventory Slot Button (rendered crisp at 44x46 = 0.5x) */
+.px-slot {
+  position: relative;
+  width: 44px;
+  height: 46px;
+  padding: 0;
+  border: 0;
+  background: transparent url("/assets/aistudio/slot_normal_caf960f6.png") center / 100% 100% no-repeat;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--panel-ink);
+  font: 400 14px/1 var(--pixel);
+  transition: transform 0.06s steps(2);
+}
+
+.px-slot:hover,
+.px-slot.on {
+  background-image: url("/assets/aistudio/slot_selected_f268b500.png");
+}
+
+.px-slot:active {
+  transform: translateY(2px);
+}
+
+/* Horizontal 9-slice Willosuna Slot Button for text actions & chips */
+.px-slot-wide {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: 0 10px;
+  background: transparent;
+  border-style: solid;
+  border-width: 12px 14px;
+  border-image-source: url("/assets/aistudio/slot_normal_caf960f6.png");
+  border-image-slice: 24 fill;
+  border-image-repeat: stretch;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  color: var(--panel-ink);
+  font: 400 10px/1 var(--pixel);
+  white-space: nowrap;
+  transition: transform 0.06s steps(2);
+}
+
+.px-slot-wide:hover,
+.px-slot-wide.on {
+  border-image-source: url("/assets/aistudio/slot_selected_f268b500.png");
+}
+
+.px-slot-wide:active {
+  transform: translateY(2px);
+}
+
+.px-close-btn {
+  width: 32px;
+  height: 38px;
+  padding: 0;
+  border: 0;
+  background: transparent url("/assets/aistudio/close_normal_9fe410fd.png") center / 100% 100% no-repeat;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  transition: transform 0.06s steps(2), filter 0.08s ease;
+}
+
+.px-close-btn:hover {
+  filter: brightness(1.12);
+}
+
+.px-close-btn:active {
+  transform: translateY(2px);
+}
+
+/* 9-slice Willosuna Medium Panel */
+.px-panel {
+  background: transparent;
+  border-style: solid;
+  border-width: 24px;
+  border-image-source: url("/assets/aistudio/panel_medium_2744e18e.png");
+  border-image-slice: 24 fill;
+  border-image-repeat: stretch;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  color: var(--panel-ink);
+}
+
+/* Aspect-exact 400x192 Willosuna Dialogue Box with top-left yellow tab */
+.px-dialogue-box {
+  position: relative;
+  width: min(400px, calc(100vw - 48px));
+  aspect-ratio: 400 / 192;
+  background: url("/assets/aistudio/dialogue_box_8d811b22.png") center / 100% 100% no-repeat;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  color: var(--panel-ink);
+}
+
+.px-dialogue-tab {
+  position: absolute;
+  left: 9%;
+  top: 7%;
+  width: 31%;
+  height: 14%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font: 400 10px/1 var(--pixel);
+  color: var(--panel-ink);
+  text-transform: uppercase;
+}
+
+.px-dialogue-body {
+  position: absolute;
+  left: 7%;
+  right: 7%;
+  top: 29%;
+  bottom: 16%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+}
+
+/* Willosuna Pixel Progress Bar (bar_frame 200x40 + bar_fill_pink 184x20) */
+.px-bar {
+  position: relative;
+  width: 240px;
+  height: 48px;
+  background: url("/assets/aistudio/bar_frame_1f8094e6.png") center / 100% 100% no-repeat;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  flex-shrink: 0;
+}
+
+.px-bar-track {
+  position: absolute;
+  left: 4%;
+  right: 4%;
+  top: 20%;
+  height: 50%;
+  overflow: hidden;
+}
+
+.px-bar-fill {
+  height: 100%;
+  background: url("/assets/aistudio/bar_fill_pink_6aee943a.png") left center / 100% 100% no-repeat;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  transition: width 0.25s steps(12);
+}
+
+.px-bar-fill.boot-fill {
+  width: 24%;
+  animation: bootBarSteps 1.1s steps(8) infinite alternate;
+}
+
+@keyframes bootBarSteps {
+  from {
+    width: 22%;
+  }
+  to {
+    width: 100%;
+  }
+}
+
+/* Speech Bubble Callout (bubble_talk_left 192x128) */
+.px-bubble {
+  border-style: solid;
+  border-width: 16px 16px 34px 16px;
+  border-image-source: url("/assets/aistudio/bubble_talk_left_8d645718.png");
+  border-image-slice: 20 20 44 20 fill;
+  border-image-repeat: stretch;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  color: var(--panel-ink);
+  font: 400 11px/1.55 var(--pixel);
+}
+
+/* ---------------- Host Caption Block (Home + Create + Build + Switch) ---------------- */
+.host {
+  position: absolute;
+  left: 48px;
+  bottom: 52px;
+  width: min(468px, calc(100vw - 96px));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.home-meta-row {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 7px 12px;
+  background: rgba(35, 16, 23, 0.92);
+  border: 2px solid var(--plum-bright);
+  box-shadow: 0 3px 0 #0a0407;
+}
+
+.home-meta-sep {
+  color: var(--plum-bright);
+  font: 700 12px/1 var(--m);
+}
+
+.home-best-stat {
+  font-variant-numeric: tabular-nums;
+  color: var(--dim);
+}
+
+.hearts-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.step {
+  font: 400 10px/1.2 var(--pixel);
+  color: var(--accent);
+  letter-spacing: 0.02em;
+  text-shadow: 0 2px 0 #0a0407;
+  white-space: nowrap;
+}
+
+.home-meta-text {
+  font: 700 11px/1 var(--m);
+  color: var(--ink);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.say {
+  font: 400 var(--big)/1.22 var(--pixel);
+  letter-spacing: 0.01em;
+  color: var(--ink);
+  text-shadow: 0 4px 0 #0a0407, 2px 2px 0 #381725;
+  text-wrap: balance;
+}
+
+.home-tagline {
+  max-width: 440px;
+  font: 600 13px/1.45 var(--m);
+  color: var(--dim);
+  text-shadow: 0 2px 0 #0a0407;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 2px;
+}
+
+.arrows {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.chip-swatches {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.chip-dot {
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--panel-ink);
+}
+
+/* Pixel Text Input Field */
+.field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(500px, 100%);
+  height: 58px;
+  padding: 0 8px 0 16px;
+  background: var(--surface);
+  border: 3px solid var(--plum-bright);
+  box-shadow: 0 4px 0 #0a0407, inset 0 2px 0 rgba(255, 241, 232, 0.1);
+}
+
+.field input {
+  flex: 1 1 auto;
+  min-width: 0;
+  background: none;
+  border: 0;
+  outline: 0;
+  color: var(--ink);
+  caret-color: var(--accent);
+  font: 400 12px/1.2 var(--pixel);
+  pointer-events: auto;
+}
+
+.field input::placeholder {
+  color: var(--dim);
+  font-family: var(--m);
+  font-size: 13px;
+}
+
+/* ---------------- Initial Boot Loader ---------------- */
+.boot-loader {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  opacity: 1;
+  transition: opacity 0.35s steps(6), visibility 0.35s;
+  pointer-events: auto;
+}
+
+.boot-loader.done {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.boot-loader-logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  font: 400 22px/1 var(--pixel);
+  letter-spacing: 0.06em;
+  color: var(--accent);
+  text-shadow: 0 4px 0 #381725;
+}
+
+.boot-loader-sub {
+  font: 400 10px/1.4 var(--pixel);
+  color: var(--dim);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* ---------------- Build Banner & Play Corner Controls ---------------- */
+.build-play-banner {
+  position: absolute;
+  top: 28px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  background: var(--surface);
+  border: 3px solid var(--accent);
+  box-shadow: 0 4px 0 #0a0407;
+  font: 600 12px/1.2 var(--m);
+  color: var(--ink);
+  pointer-events: auto;
+  z-index: 25;
+  white-space: nowrap;
+}
+
+.corner {
+  position: absolute;
+  bottom: 36px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  transition: opacity 0.25s steps(4);
+}
+
+.corner.l {
+  left: 36px;
+}
+
+.corner.r {
+  right: 36px;
+}
+
+.corner.idle {
+  opacity: 0.9;
+}
+
+.corner:hover {
+  opacity: 1;
+}
+
+.fallback-toast {
+  position: fixed;
+  left: 72px;
+  bottom: 104px;
+  z-index: 25;
+  max-width: 420px;
+  pointer-events: none;
+}
+
+/* Switch State */
+.s-switch .host {
+  gap: 16px;
+}
+
+.switch-title {
+  font: 400 16px/1.35 var(--pixel);
+  color: var(--panel-ink);
+  text-transform: uppercase;
+}
+
+.switch-sub {
+  font: 700 11px/1.3 var(--m);
+  color: var(--panel-dim);
+  text-transform: uppercase;
+}
+
+/* ---------------- Retro Settings / Pause / Game Info Modal ---------------- */
+.px-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
