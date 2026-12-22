@@ -1028,3 +1028,518 @@ export function createCartRunner({
     shake(frames = 4, px) {
       const f = Math.max(0, frames | 0);
       shakeFrames = f;
+      const defaultPx = f >= 10 ? 3 : f >= 5 ? 2 : 1;
+      shakePx = Math.max(1, (px !== undefined ? px : defaultPx) | 0);
+      if (f > 0) {
+        onFx({ kind: "shake", intensity: Math.min(1, f / 10) });
+      }
+    },
+    burst(x, y, opts = {}) {
+      const count = Math.max(1, Math.min(48, (opts.count ?? 8) | 0));
+      const speed = Number(opts.speed ?? 75);
+      const life = Math.max(0.08, Number(opts.life ?? 0.35));
+      const gravity = Number(opts.gravity ?? 110);
+      const size = Math.max(1, Math.min(4, (opts.size ?? 2) | 0));
+      const colorList = Array.isArray(opts.colors)
+        ? opts.colors
+        : Array.isArray(opts.color)
+          ? opts.color
+          : null;
+      const baseCol = colorList ? 10 : checkColor(opts.color ?? 10);
+
+      for (let i = 0; i < count; i++) {
+        const ang = (i / count) * Math.PI * 2 + (fxRngFn() - 0.5) * 0.85;
+        const spd = speed * (0.45 + fxRngFn() * 0.75);
+        const col = colorList && colorList.length > 0
+          ? checkColor(colorList[i % colorList.length])
+          : baseCol;
+        const maxLife = life * (0.75 + fxRngFn() * 0.4);
+        particles.push({
+          x: Number(x) || 0,
+          y: Number(y) || 0,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - (gravity > 0 ? speed * 0.18 : 0),
+          gravity,
+          life: maxLife,
+          maxLife,
+          size,
+          c: col,
+        });
+      }
+      while (particles.length > 192) {
+        particles.shift();
+      }
+    },
+    particles(x, y, opts) {
+      this.burst(x, y, opts);
+    },
+    popup(str, x, y, c = 10, life = 0.65, screenSpace = false) {
+      const dur = Math.max(0.15, Number(life) || 0.65);
+      popups.push({
+        str: String(str ?? "").slice(0, 24),
+        x: Number(x) || 0,
+        y: Number(y) || 0,
+        vy: -22,
+        c: checkColor(c),
+        life: dur,
+        maxLife: dur,
+        screenSpace: Boolean(screenSpace),
+      });
+      while (popups.length > 32) {
+        popups.shift();
+      }
+    },
+    floatText(str, x, y, c = 10, life = 0.65) {
+      this.popup(str, x, y, c, life);
+    },
+    flash(frames = 4, c = 7) {
+      flashFrames = Math.max(0, frames | 0);
+      flashMaxFrames = Math.max(1, flashFrames);
+      flashCol = checkColor(c);
+    },
+    hitstop(frames = 3) {
+      hitstopFrames = Math.max(hitstopFrames, Math.min(15, Math.max(0, frames | 0)));
+    },
+    freeze(frames = 3) {
+      this.hitstop(frames);
+    },
+    hud(g = gfx) {
+      const targetGfx = g || gfx;
+      const prevCamX = camX;
+      const prevCamY = camY;
+      const prevClipX0 = clipX0, prevClipY0 = clipY0, prevClipX1 = clipX1, prevClipY1 = clipY1;
+      const prevPalMap = palMap;
+      camX = 0;
+      camY = 0;
+      clipX0 = 0; clipY0 = 0; clipX1 = W; clipY1 = H;
+      palMap = null;
+
+      const uiCol = checkColor(card?.engine_palette?.ui ?? 7);
+      const accentCol = checkColor(card?.engine_palette?.accent1 ?? 9);
+      const scoreCol = hudPulseFrames > 0 ? accentCol : uiCol;
+
+      targetGfx.rect(8, 9, W - 16, 9, 16);
+      targetGfx.line(8, 18, W - 9, 18, uiCol);
+
+      const scoreStr = "SCORE " + String(scoreVal).padStart(5, "0");
+      targetGfx.text(scoreStr, 13, 12, 0, { scale: 1, align: "left" });
+      targetGfx.text(scoreStr, 12, 11, scoreCol, { scale: 1, align: "left" });
+
+      if (card?.collectible) {
+        const colName = String(card.collectible).slice(0, 10).toUpperCase();
+        targetGfx.text(colName, 161, 12, 0, { scale: 1, align: "center" });
+        targetGfx.text(colName, 160, 11, accentCol, { scale: 1, align: "center" });
+      }
+
+      if (livesVal > 0) {
+        if (livesVal <= 5) {
+          for (let i = 0; i < livesVal; i++) {
+            const hx = W - 12 - (i + 1) * 6 + 1;
+            const hy = 11;
+            for (let py = 0; py < 5; py++) {
+              for (let px = 0; px < 5; px++) {
+                if (HEART_5X5[py * 5 + px]) {
+                  rawPset(hx + px + 1, hy + py + 1, 0);
+                }
+              }
+            }
+            for (let py = 0; py < 5; py++) {
+              for (let px = 0; px < 5; px++) {
+                if (HEART_5X5[py * 5 + px]) {
+                  rawPset(hx + px, hy + py, accentCol);
+                }
+              }
+            }
+          }
+        } else {
+          const hearts = `♥x${livesVal}`;
+          targetGfx.text(hearts, W - 11, 12, 0, { scale: 1, align: "right" });
+          targetGfx.text(hearts, W - 12, 11, accentCol, { scale: 1, align: "right" });
+        }
+      }
+
+      camX = prevCamX;
+      camY = prevCamY;
+      clipX0 = prevClipX0; clipY0 = prevClipY0; clipX1 = prevClipX1; clipY1 = prevClipY1;
+      palMap = prevPalMap;
+    },
+    sprite(art, paletteMap = {}) {
+      if (typeof art !== "string" && !Array.isArray(art)) {
+        throw new Error("engine.sprite(art): art must be a string or string[]");
+      }
+      const rawLines = (Array.isArray(art) ? art : art.split(/\r?\n/))
+        .map((l) => String(l ?? "").trim())
+        .filter((l) => l.length > 0);
+      if (rawLines.length === 0) {
+        throw new Error("engine.sprite(art): sprite has no non-empty rows");
+      }
+      const h = rawLines.length;
+      let w = 0;
+      for (let i = 0; i < h; i++) {
+        if (rawLines[i].length > w) w = rawLines[i].length;
+      }
+      if (w > 64 || h > 64) {
+        throw new Error(`engine.sprite(art): sprite ${w}x${h} exceeds max 64x64`);
+      }
+      const pixels = new Uint8Array(w * h);
+      for (let y = 0; y < h; y++) {
+        const row = rawLines[y].padEnd(w, ".");
+        for (let x = 0; x < w; x++) {
+          const ch = row[x];
+          if (ch === "." || ch === " ") {
+            pixels[y * w + x] = 0;
+          } else if (Object.prototype.hasOwnProperty.call(paletteMap, ch)) {
+            pixels[y * w + x] = checkColor(paletteMap[ch]);
+          } else if (Object.prototype.hasOwnProperty.call(DEFAULT_SPRITE_MAP, ch)) {
+            pixels[y * w + x] = DEFAULT_SPRITE_MAP[ch];
+          } else {
+            pixels[y * w + x] = 0;
+          }
+        }
+      }
+      return Object.freeze({ w, h, _pixels: pixels });
+    },
+    save: {
+      get(key) {
+        const v = saveStore[key];
+        return typeof v === "number" ? v : undefined;
+      },
+      set(key, v) {
+        if (typeof v === "number" && Number.isFinite(v)) {
+          saveStore[key] = v;
+          onSave({ key: String(key), value: v });
+        }
+      },
+    },
+  };
+
+  // Cross-bridge engine <-> gfx methods so LLM calls to either object never fail
+  for (const k of [
+    "cls", "pset", "pix", "pget", "clip", "rect", "rectfill", "rectb",
+    "rrect", "rrectb", "circ", "circfill", "circb", "oval", "ovalb",
+    "tri", "trifill", "trib", "line", "spr", "text", "print", "dither",
+    "starfield", "bar", "camera", "cam", "pal", "resetPal", "vibePalette", "fx",
+  ]) {
+    if (!(k in engine)) {
+      engine[k] = (...args) => gfx[k](...args);
+    }
+  }
+  for (const k of [
+    "hud", "shake", "sfx", "burst", "particles", "popup", "floatText",
+    "flash", "hitstop", "freeze", "rng", "rngInt", "rngFloat", "rngChoice",
+    "pick", "chance", "clamp", "lerp", "dist", "angle", "aabb", "circleHit",
+    "btn", "btnp", "score", "collect", "lives", "loseLife", "gameOver", "sprite",
+  ]) {
+    if (!(k in gfx)) {
+      gfx[k] = (...args) => engine[k](...args);
+    }
+  }
+
+  function startNewRound() {
+    frameCount = 0;
+    scoreVal = 0;
+    collectedRun = 0;
+    livesVal = 3;
+    shakeFrames = 0;
+    shakePx = 0;
+    flashFrames = 0;
+    hitstopFrames = 0;
+    hudPulseFrames = 0;
+    particles = [];
+    popups = [];
+    camX = 0;
+    camY = 0;
+    clipX0 = 0; clipY0 = 0; clipX1 = W; clipY1 = H;
+    palMap = null;
+    gameOverReason = "";
+    rngFn = createMulberry32(currentSeed);
+    fxRngFn = createMulberry32((currentSeed ^ 0xA5A5A5A5) >>> 0);
+    mode = "playing";
+    try {
+      gameInstance = createFn(engine, card, gfx);
+      if (!gameInstance || typeof gameInstance.update !== "function") {
+        throw new Error("create(engine, card) must return { update(dt, input), draw(g) }");
+      }
+      onScore({ score: scoreVal, lives: livesVal });
+    } catch (err) {
+      violations.exceptions.push({ phase: "load", message: err?.message || String(err), stack: err?.stack });
+      onError({ phase: "load", message: err?.message || String(err), stack: err?.stack });
+    }
+  }
+
+  function drawTitleScreen() {
+    const P = card?.engine_palette || { bg: 2, fg: 25, accent1: 9, accent2: 10, ui: 7 };
+    camX = 0;
+    camY = 0;
+    clipX0 = 0; clipY0 = 0; clipX1 = W; clipY1 = H;
+    palMap = null;
+    gfx.dither(0, 0, W, H, P.bg, 17, 1);
+    gfx.rectb(12, 12, W - 24, H - 24, P.accent1);
+    gfx.rectb(14, 14, W - 28, H - 28, P.fg);
+    const title = String(card?.title || "QUBRIXA").slice(0, 24);
+    gfx.text(title, W / 2 + 1, 55, 16, { scale: 2, align: "center" });
+    gfx.text(title, W / 2, 54, P.accent2, { scale: 2, align: "center" });
+    const tagline = String(card?.tagline || "").slice(0, 36);
+    if (tagline) {
+      gfx.text(tagline, W / 2, 82, P.ui, { scale: 1, align: "center" });
+    }
+    if (((frameCount / 25) | 0) % 2 === 0) {
+      gfx.text("PRESS START", W / 2, 124, P.accent1, { scale: 2, align: "center" });
+    }
+    if (bestScore > 0) {
+      gfx.text(`BEST ${bestScore}`, W / 2, 160, P.ui, { scale: 1, align: "center" });
+    }
+  }
+
+  function drawGameOverOverlay() {
+    const P = card?.engine_palette || { bg: 2, fg: 25, accent1: 9, accent2: 10, ui: 7 };
+    camX = 0;
+    camY = 0;
+    clipX0 = 0; clipY0 = 0; clipX1 = W; clipY1 = H;
+    palMap = null;
+    gfx.rect(60, 44, 200, 112, 16);
+    gfx.rectb(60, 44, 200, 112, P.accent1);
+    gfx.rectb(62, 46, 196, 108, P.fg);
+    gfx.text("GAME OVER", W / 2, 60, P.accent2, { scale: 2, align: "center" });
+    if (gameOverReason) {
+      gfx.text(gameOverReason.slice(0, 28), W / 2, 80, P.fg, { scale: 1, align: "center" });
+    }
+    gfx.text(`SCORE ${scoreVal}`, W / 2, 98, P.ui, { scale: 1, align: "center" });
+    gfx.text(`BEST  ${bestScore}`, W / 2, 110, P.accent1, { scale: 1, align: "center" });
+    if (((frameCount / 25) | 0) % 2 === 0) {
+      gfx.text("PRESS START", W / 2, 132, P.accent2, { scale: 1, align: "center" });
+    }
+  }
+
+  function drawPauseOverlay() {
+    const P = card?.engine_palette || { bg: 2, fg: 25, accent1: 9, accent2: 10, ui: 7 };
+    camX = 0;
+    camY = 0;
+    clipX0 = 0; clipY0 = 0; clipX1 = W; clipY1 = H;
+    palMap = null;
+    gfx.rect(110, 82, 100, 36, 16);
+    gfx.rectb(110, 82, 100, 36, P.accent2);
+    gfx.text("PAUSED", W / 2, 95, P.ui, { scale: 2, align: "center" });
+  }
+
+  function stepFx(dt) {
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vy += p.gravity * dt;
+      p.life -= dt;
+      if (p.life <= 0) {
+        particles.splice(i, 1);
+      }
+    }
+    for (let i = popups.length - 1; i >= 0; i--) {
+      const pop = popups[i];
+      pop.y += pop.vy * dt;
+      pop.vy *= 0.95;
+      pop.life -= dt;
+      if (pop.life <= 0) {
+        popups.splice(i, 1);
+      }
+    }
+  }
+
+  function stepOneTick(rawInput = {}) {
+    const cur = {
+      left: Boolean(rawInput.left),
+      right: Boolean(rawInput.right),
+      up: Boolean(rawInput.up),
+      down: Boolean(rawInput.down),
+      a: Boolean(rawInput.a),
+      b: Boolean(rawInput.b),
+      start: Boolean(rawInput.start),
+    };
+    const pressed = {
+      left: cur.left && !prevInput.left,
+      right: cur.right && !prevInput.right,
+      up: cur.up && !prevInput.up,
+      down: cur.down && !prevInput.down,
+      a: cur.a && !prevInput.a,
+      b: cur.b && !prevInput.b,
+      start: cur.start && !prevInput.start,
+    };
+    Object.assign(prevInput, cur);
+    Object.assign(curInput, cur);
+    Object.assign(curPressed, pressed);
+
+    if (paused) {
+      return;
+    }
+
+    frameCount++;
+    if (shakeFrames > 0) shakeFrames--;
+    if (flashFrames > 0) flashFrames--;
+    if (hudPulseFrames > 0) hudPulseFrames--;
+
+    if (mode === "title" || mode === "gameover") {
+      if (pressed.start) {
+        startNewRound();
+      }
+      return;
+    }
+
+    stepFx(1 / 60);
+
+    if (hitstopFrames > 0) {
+      hitstopFrames--;
+      return;
+    }
+
+    if (mode === "playing" && gameInstance) {
+      try {
+        gameInstance.update(1 / 60, { ...cur, pressed });
+        if (typeof gameInstance.score === "function") {
+          const extScore = Number(gameInstance.score());
+          if (Number.isFinite(extScore) && extScore > scoreVal) {
+            engine.score(extScore - scoreVal);
+          }
+        }
+      } catch (err) {
+        violations.exceptions.push({ phase: "update", message: err?.message || String(err), stack: err?.stack });
+        onError({ phase: "update", message: err?.message || String(err), stack: err?.stack });
+      }
+    }
+  }
+
+  function renderFrame() {
+    camX = 0;
+    camY = 0;
+    clipX0 = 0;
+    clipY0 = 0;
+    clipX1 = W;
+    clipY1 = H;
+    palMap = null;
+    fxDrawnThisFrame = false;
+
+    if (mode === "title") {
+      drawTitleScreen();
+    } else if (gameInstance) {
+      try {
+        if (typeof gameInstance.draw === "function") {
+          gameInstance.draw(gfx);
+        }
+        drawEngineFx();
+      } catch (err) {
+        violations.exceptions.push({ phase: "draw", message: err?.message || String(err), stack: err?.stack });
+        onError({ phase: "draw", message: err?.message || String(err), stack: err?.stack });
+      }
+      if (mode === "gameover") {
+        drawGameOverOverlay();
+      }
+    }
+    if (paused) {
+      drawPauseOverlay();
+    }
+  }
+
+  function writeRgba(targetUint8Array) {
+    let sx = 0;
+    let sy = 0;
+    if (shakeFrames > 0 && shakePx > 0) {
+      sx = ((frameCount * 7) % (shakePx * 2 + 1)) - shakePx;
+      sy = ((frameCount * 13) % (shakePx * 2 + 1)) - shakePx;
+    }
+    const bgIdx = checkColor(card?.engine_palette?.bg ?? 0);
+    const bgR = PALETTE_RGBA[bgIdx * 4 + 0];
+    const bgG = PALETTE_RGBA[bgIdx * 4 + 1];
+    const bgB = PALETTE_RGBA[bgIdx * 4 + 2];
+
+    for (let y = 0; y < H; y++) {
+      const srcY = y - sy;
+      const outRow = y * W * 4;
+      if (srcY < 0 || srcY >= H) {
+        for (let x = 0; x < W; x++) {
+          const o = outRow + x * 4;
+          targetUint8Array[o] = bgR;
+          targetUint8Array[o + 1] = bgG;
+          targetUint8Array[o + 2] = bgB;
+          targetUint8Array[o + 3] = 255;
+        }
+        continue;
+      }
+      const srcRow = srcY * W;
+      for (let x = 0; x < W; x++) {
+        const srcX = x - sx;
+        const o = outRow + x * 4;
+        if (srcX < 0 || srcX >= W) {
+          targetUint8Array[o] = bgR;
+          targetUint8Array[o + 1] = bgG;
+          targetUint8Array[o + 2] = bgB;
+          targetUint8Array[o + 3] = 255;
+        } else {
+          const c = (fb[srcRow + srcX] & 31) * 4;
+          targetUint8Array[o] = PALETTE_RGBA[c];
+          targetUint8Array[o + 1] = PALETTE_RGBA[c + 1];
+          targetUint8Array[o + 2] = PALETTE_RGBA[c + 2];
+          targetUint8Array[o + 3] = 255;
+        }
+      }
+    }
+  }
+
+  return {
+    setCreateFn(fn) {
+      if (typeof fn !== "function") {
+        throw new Error("Game module does not export create(engine, card) function");
+      }
+      createFn = fn;
+      mode = "title";
+      frameCount = 0;
+      renderFrame();
+    },
+    startRound() {
+      startNewRound();
+    },
+    stepTick(input) {
+      stepOneTick(input);
+    },
+    render() {
+      renderFrame();
+    },
+    writeRgba,
+    getFramebuffer() {
+      return fb;
+    },
+    getState() {
+      return {
+        mode,
+        paused,
+        frame: frameCount,
+        time: frameCount / 60,
+        score: scoreVal,
+        collected: collectedRun,
+        best: bestScore,
+        lives: livesVal,
+        gameOverReason,
+        violations,
+        stats,
+      };
+    },
+    setPaused(p) {
+      paused = Boolean(p);
+    },
+    reset() {
+      mode = "title";
+      paused = false;
+      frameCount = 0;
+      scoreVal = 0;
+      collectedRun = 0;
+      livesVal = 3;
+      gameOverReason = "";
+      shakeFrames = 0;
+      shakePx = 0;
+      flashFrames = 0;
+      hitstopFrames = 0;
+      hudPulseFrames = 0;
+      particles = [];
+      popups = [];
+      palMap = null;
+      renderFrame();
+    },
+  };
+}
