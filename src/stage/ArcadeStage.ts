@@ -2251,3 +2251,754 @@ export class ArcadeStage {
       this.camCurrentPos.set(px, py, pz);
       this.camVelPos.set(vx, vy, vz);
 
+      const [tx, vtx] = this.stepSpringScalar(
+        this.camCurrentTarget.x,
+        this.camDesiredTarget.x,
+        this.camVelTarget.x,
+        dt
+      );
+      const [ty, vty] = this.stepSpringScalar(
+        this.camCurrentTarget.y,
+        this.camDesiredTarget.y,
+        this.camVelTarget.y,
+        dt
+      );
+      const [tz, vtz] = this.stepSpringScalar(
+        this.camCurrentTarget.z,
+        this.camDesiredTarget.z,
+        this.camVelTarget.z,
+        dt
+      );
+      this.camCurrentTarget.set(tx, ty, tz);
+      this.camVelTarget.set(vtx, vty, vtz);
+
+      const [fov, vFov] = this.stepSpringScalar(
+        this.camCurrentFov,
+        this.camDesiredFov,
+        this.camVelFov,
+        dt
+      );
+      this.camCurrentFov = fov;
+      this.camVelFov = vFov;
+
+      const [sx, vsx] = this.stepSpringScalar(
+        this.camCurrentShiftX,
+        this.camDesiredShiftX,
+        this.camVelShiftX,
+        dt
+      );
+      this.camCurrentShiftX = sx;
+      this.camVelShiftX = vsx;
+    }
+
+    this.applyCameraToThree();
+  }
+
+  private updateMockBuild(t: number): void {
+    const b = this.mockBuildCtx;
+    if (!b) return;
+    const p =
+      this.fixedTime !== null && this.fixedTime < 10
+        ? 0.85
+        : Math.min(1, (t % 48) / 40);
+    const stages = [0.2, 0.45, 0.65, 1.0];
+    let stage = stages.findIndex((s) => p < s);
+    if (stage === -1) stage = 3;
+
+    // Marquee wipes in left->right at p > 0.12
+    const fMq = p > 0.12 ? Math.min(1, (p - 0.12) / 0.08) : 0;
+    wipeMarqueeStep(this.currentMarqueeCanvas, b.blankMq, b.fullMq, fMq);
+    this.marqueeTex.needsUpdate = true;
+
+    // Side painted bottom-up at p > 0.65
+    const fSd = p > 0.65 ? Math.min(1, (p - 0.65) / 0.33) : 0;
+    wipeSideStep(this.currentSideCanvas, b.blankSd, b.fullSd, fSd);
+    this.sideTex.needsUpdate = true;
+
+    drawBuildCRT(this.attractScreen.lowCtx, t, p, stage, {
+      title: "FOXFIRE RUN",
+      genre: "runner",
+    });
+    this.attractScreen.ctx.imageSmoothingEnabled = false;
+    this.attractScreen.ctx.drawImage(
+      this.attractScreen.lowCanvas,
+      0,
+      0,
+      this.attractScreen.canvas.width,
+      this.attractScreen.canvas.height
+    );
+    this.attractScreen.texture.needsUpdate = true;
+
+    // Shift sunset lighting gently while loading
+    const sunStep = Math.floor(p * 6);
+    if (sunStep !== this.lastSunDropStep && this.windowMesh) {
+      this.lastSunDropStep = sunStep;
+      const mat = this.windowMesh.material as THREE.MeshBasicMaterial;
+      if (mat.map) mat.map.dispose();
+      mat.map = canTex(windowTex(sunStep));
+      mat.needsUpdate = true;
+    }
+  }
+
+  private updateProgressiveTransitions(dt: number, t: number): void {
+    if (this.activeMarqueeWipe) {
+      const w = this.activeMarqueeWipe;
+      w.elapsed += dt;
+      const f = Math.min(1, w.elapsed / Math.max(0.001, w.duration));
+      wipeMarqueeStep(this.currentMarqueeCanvas, w.from, w.to, f);
+      this.marqueeTex.needsUpdate = true;
+      // Subtle buzz-on flicker while wiping
+      this.matMarquee.emissiveIntensity =
+        f < 1 ? 0.7 + 0.5 * Math.abs(Math.sin(t * 50)) : 1.0;
+      if (f >= 1) {
+        const res = w.resolve;
+        this.activeMarqueeWipe = null;
+        res?.();
+      }
+    }
+
+    if (this.activeSideWipe) {
+      const w = this.activeSideWipe;
+      w.elapsed += dt;
+      const f = Math.min(1, w.elapsed / Math.max(0.001, w.duration));
+      wipeSideStep(this.currentSideCanvas, w.from, w.to, f);
+      this.sideTex.needsUpdate = true;
+      if (f >= 1) {
+        const res = w.resolve;
+        this.activeSideWipe = null;
+        res?.();
+      }
+    }
+
+    if (this.activeSwitch) {
+      const sw = this.activeSwitch;
+      if (sw.continuousMock) {
+        // Subtle CRT power/glow pulse
+        const f =
+          this.fixedTime !== null && this.fixedTime < 1
+            ? 0.55
+            : Math.min(1, Math.max(0, (t * 0.35) % 1.3));
+        dissolve(this.currentMarqueeCanvas, sw.fromMq, sw.toMq, f, 4);
+        dissolve(this.currentSideCanvas, sw.fromSd, sw.toSd, f, 4);
+        this.marqueeTex.needsUpdate = true;
+        this.sideTex.needsUpdate = true;
+      } else {
+        sw.elapsed += dt;
+        const ms = sw.elapsed * 1000;
+        if (ms <= 200) {
+          // 0..200ms: CRT collapses to horizontal line + glowing centre dot (rendered via drawPowerDown)
+          this.crtMat.uniforms.uPower.value = 1.0;
+        } else if (ms <= 1000) {
+          // 200..1000ms: 800ms diagonal 4x4 Bayer pixel-dissolve while CRT shows collapse line + dot
+          this.crtMat.uniforms.uPower.value = 1.0;
+          const f = Math.min(1, (ms - 200) / 800);
+          dissolve(this.currentMarqueeCanvas, sw.fromMq, sw.toMq, f, 4);
+          dissolve(this.currentSideCanvas, sw.fromSd, sw.toSd, f, 4);
+          this.marqueeTex.needsUpdate = true;
+          this.sideTex.needsUpdate = true;
+
+          // Lerp trim, body, and button colors
+          this.matTrim.color.lerpColors(sw.fromTrim, sw.toTrim, f);
+          this.matTrim.emissive.copy(this.matTrim.color);
+          this.matCabinetBody.color.lerpColors(sw.fromBody, sw.toBody, f);
+          this.matButtonsPrimary.color.lerpColors(sw.fromBtn, sw.toBtn, f);
+          this.matButtonsPrimary.emissive.copy(this.matButtonsPrimary.color);
+          this.screenLightTargetColor.copy(this.matTrim.color);
+        } else if (ms <= 1100) {
+          // 1000..1100ms: CRT warm-up flash & expand
+          const f = Math.min(1, (ms - 1000) / 100);
+          dissolve(this.currentMarqueeCanvas, sw.fromMq, sw.toMq, 1, 4);
+          dissolve(this.currentSideCanvas, sw.fromSd, sw.toSd, 1, 4);
+          this.marqueeTex.needsUpdate = true;
+          this.sideTex.needsUpdate = true;
+          this.crtMat.uniforms.uPower.value = f;
+          this.crtMat.uniforms.uBrightness.value = 1.08 + (1 - f) * 0.6;
+        } else {
+          this.crtMat.uniforms.uPower.value = 1.0;
+          this.crtMat.uniforms.uBrightness.value = 1.08;
+          this.baseTrimGlow = 0.9;
+          this.matTrim.emissiveIntensity = 0.9;
+          this.setCabinetColors({
+            trim: "#" + sw.toTrim.getHexString(),
+            body: "#" + sw.toBody.getHexString(),
+            btn: "#" + sw.toBtn.getHexString(),
+          });
+          const cb = sw.onComplete;
+          const res = sw.resolve;
+          this.activeSwitch = null;
+          cb?.();
+          res?.();
+        }
+      }
+    }
+  }
+
+  private updateFrame(): void {
+    const nowPerf = performance.now();
+    const dt = Math.min(this.clock.getDelta(), 0.1);
+    const t = this.nowSeconds();
+
+    // Reset renderer stats at start of frame so renderer.info reflects all passes in this frame
+    this.renderer.info.reset();
+
+    // 1. Update CRT shader uniforms
+    this.crtMat.uniforms.uTime.value = t;
+    if (this.powerAnimState.active && !this.activeSwitch) {
+      this.powerAnimState.elapsed += dt;
+      const pt = this.powerAnimState.elapsed;
+      if (pt < 0.2) {
+        this.crtMat.uniforms.uPower.value = Math.max(0.0, 1.0 - pt / 0.2);
+      } else if (pt < 0.4) {
+        this.crtMat.uniforms.uPower.value = (pt - 0.2) / 0.2;
+      } else {
+        this.crtMat.uniforms.uPower.value = 1.0;
+        this.powerAnimState.active = false;
+      }
+    }
+
+    // 2. Update CRT content & progressive skinning
+    if (this.uvTestActive) {
+      // Keep the UV test card untouched on screen, marquee, and side panels
+    } else if (this.mockBuildCtx && this.attractScreen.getState().mode === "build") {
+      this.updateMockBuild(t);
+    } else if (this.usingAttract) {
+      this.attractScreen.render(t);
+      if (this.crtMat.uniforms.uTex.value !== this.attractScreen.texture) {
+        this.crtMat.uniforms.uTex.value = this.attractScreen.texture;
+        this.crtMat.uniforms.map.value = this.attractScreen.texture;
+      }
+      // Sample average color from attractScreen.lowCanvas every ~4 frames for dynamic room glow
+      if (this.fixedTime === null && Math.floor(t * 60) % 4 === 0) {
+        const imgData = this.attractScreen.lowCtx.getImageData(0, 0, 160, 100);
+        computeFrameAverageColor(imgData.data, this.screenLightTargetColor);
+      }
+    }
+
+    this.updateProgressiveTransitions(dt, t);
+
+    // 3. Update camera framing & spring
+    this.updateCameraSpring(dt, t);
+
+    // 4. Animate physical buttons & joysticks
+    this.buttonStates.forEach((st) => {
+      st.pressOffset +=
+        (st.targetPress - st.pressOffset) * Math.min(1, dt * 24);
+      if (st.targetPress > 0 && st.pressOffset > 0.75) {
+        st.targetPress = 0;
+      }
+      st.mesh.position.set(
+        st.basePos.x,
+        st.basePos.y - st.pressOffset * 0.0055,
+        st.basePos.z - st.pressOffset * 0.0025
+      );
+      st.mat.emissiveIntensity +=
+        (st.baseEmissiveIntensity - st.mat.emissiveIntensity) *
+        Math.min(1, dt * 10);
+    });
+
+    if (this.joystickState.releaseTimer > 0) {
+      this.joystickState.releaseTimer -= dt;
+      if (this.joystickState.releaseTimer <= 0) {
+        this.joystickState.targetTiltX = 0;
+        this.joystickState.targetTiltZ = 0;
+      }
+    }
+    this.joystickState.tiltX +=
+      (this.joystickState.targetTiltX - this.joystickState.tiltX) *
+      Math.min(1, dt * 18);
+    this.joystickState.tiltZ +=
+      (this.joystickState.targetTiltZ - this.joystickState.tiltZ) *
+      Math.min(1, dt * 18);
+
+    const dx = this.joystickState.tiltX * 0.012;
+    const dz = this.joystickState.tiltZ * 0.012;
+    this.joystickState.ballMeshes.forEach((mesh, i) => {
+      const base = this.joystickState.ballBasePos[i];
+      if (base) mesh.position.set(base.x + dx, base.y, base.z + dz);
+    });
+    this.joystickState.shaftMeshes.forEach((mesh, i) => {
+      const base = this.joystickState.shaftBasePos[i];
+      if (base) mesh.position.set(base.x + dx * 0.5, base.y, base.z + dz * 0.5);
+    });
+
+    // 5. Dynamic screen light color lerp, marquee/trim breathing, & live cartridge reactive FX
+    if (this.fixedTime === null && !this.reducedMotion) {
+      if (this.fxGlowBoost > 0.001) {
+        this.fxGlowBoost = Math.max(0, this.fxGlowBoost - dt * 2.4);
+      } else {
+        this.fxGlowBoost = 0;
+      }
+
+      if (this.fxJoltAmp > 0.001) {
+        this.fxJoltPhase += dt * 58;
+        this.fxJoltAmp = Math.max(0, this.fxJoltAmp - dt * 5.6);
+        const wave = Math.sin(this.fxJoltPhase) * this.fxJoltDir;
+        this.cabinetGroup.position.x = wave * 0.005 * this.fxJoltAmp;
+        this.cabinetGroup.rotation.z = -wave * 0.0045 * this.fxJoltAmp;
+      } else if (
+        this.cabinetGroup.position.x !== 0 ||
+        this.cabinetGroup.rotation.z !== 0
+      ) {
+        this.fxJoltAmp = 0;
+        this.cabinetGroup.position.x = 0;
+        this.cabinetGroup.rotation.z = 0;
+      }
+
+      if (!this.activeSwitch && this.matTrim) {
+        this.matTrim.emissiveIntensity =
+          this.baseTrimGlow + this.fxGlowBoost * 0.65;
+      }
+      if (!this.activeMarqueeWipe && !this.activeSwitch && this.matMarquee) {
+        this.matMarquee.emissiveIntensity = 1.0 + this.fxGlowBoost * 0.45;
+      }
+    } else if (
+      this.cabinetGroup.position.x !== 0 ||
+      this.cabinetGroup.rotation.z !== 0
+    ) {
+      this.cabinetGroup.position.x = 0;
+      this.cabinetGroup.rotation.z = 0;
+    }
+
+    if (this.screenLight && this.fixedTime === null) {
+      this.screenLight.color.lerp(
+        this.screenLightTargetColor,
+        Math.min(1, dt * 6)
+      );
+      // Gentle idle glow breathing + hit/coin flash boost
+      this.screenLight.intensity =
+        this.baseScreenGlow * (1 + 0.04 * Math.sin((t * Math.PI * 2) / 3)) +
+        this.fxGlowBoost * 0.9;
+    }
+    if (this.dustPoints && this.fixedTime === null) {
+      this.dustPoints.position.y = Math.sin(t * 0.5) * 0.04;
+    }
+
+    // 6. Render exact two-pass low-res pixel pipeline + full-res crisp layer
+    // Smoothly track pointer movement
+    this.renderer.setRenderTarget(this.rtScene);
+    this.renderer.render(this.scene, this.camera);
+
+    this.postQuad.material = this.quantMat;
+    this.renderer.setRenderTarget(this.rtPost);
+    this.renderer.render(this.postScene, this.postCam);
+
+    this.postQuad.material = this.blitMat;
+    this.renderer.setRenderTarget(null);
+    this.renderer.render(this.postScene, this.postCam);
+
+    // Crisp pass: full-res depth prepass, then only the CRT + marquee faces (layer 1) on top
+    const bg = this.scene.background;
+    this.scene.background = null;
+    this.renderer.autoClear = false;
+    this.renderer.clearDepth();
+
+    this.camera.layers.set(2);
+    this.scene.overrideMaterial = this.depthOnly;
+    this.renderer.render(this.scene, this.camera);
+    this.scene.overrideMaterial = null;
+
+    this.camera.layers.set(1);
+    this.renderer.render(this.scene, this.camera);
+    this.camera.layers.set(0);
+
+    this.renderer.autoClear = true;
+    this.scene.background = bg;
+
+    // 7. Record benchmark metrics if active
+    if (this.benchRecording) {
+      const frameDelta = nowPerf - this.benchRecording.lastFrameStamp;
+      this.benchRecording.lastFrameStamp = nowPerf;
+      this.benchRecording.frameTimes.push(frameDelta);
+      this.benchRecording.drawCalls.push(this.renderer.info.render.calls);
+      this.benchRecording.triangles.push(this.renderer.info.render.triangles);
+    }
+  }
+
+  private handleResize(immediateCamera = false): void {
+    if (this.destroyed || !this.renderer || !this.camera) return;
+    const W = Math.max(1, this.container.clientWidth || window.innerWidth);
+    const H = Math.max(1, this.container.clientHeight || window.innerHeight);
+
+    this.pxs = this.customPxs ?? (W < 700 ? 2 : 3);
+    this.rw = Math.ceil(W / this.pxs);
+    this.rh = Math.ceil(H / this.pxs);
+
+    this.renderer.setSize(W, H, false);
+    this.rtScene.setSize(this.rw, this.rh);
+    this.rtPost.setSize(this.rw, this.rh);
+
+    this.quantMat.uniforms.res.value.set(this.rw, this.rh);
+    this.blitMat.uniforms.px.value = this.pxs;
+    this.blitMat.uniforms.rsize.value.set(this.rw, this.rh);
+
+    this.camera.aspect = this.rw / this.rh;
+    this.setStepCamera(this.cameraMode, immediateCamera);
+  }
+
+  /**
+   * Hidden `?debug` tweak panel (lil-gui):
+   * tunes render scale, dither amplitude, bloom, light intensities, CRT settings,
+   * and displays telemetry logs stored in localStorage.
+   */
+  private initDebugGui(): void {
+    this.gui = new GUI({ title: "qubrixa debug" });
+    const params = {
+      pxScale: this.pxs,
+      paletteSnap: this.postEnabled,
+      dither: 0.035,
+      exposure: 1.0,
+      vignette: 1.25,
+      bloomGain: 0.07,
+      sunIntensity: this.sunLight.intensity,
+      rimIntensity: this.rimLight.intensity,
+      keyIntensity: this.keySpotLight.intensity,
+      screenGlow: this.screenLight.intensity,
+      crtCurve: 0.09,
+      crtScanlines: 0.28,
+      state: "create",
+      uvTest: () => this.applyUvTestCard(),
+    };
+
+    const fPost = this.gui.addFolder("Pixel Pipeline");
+    fPost
+      .add(params, "pxScale", [1, 2, 3, 4])
+      .name("Pixel Scale")
+      .onChange((v: number) => {
+        this.customPxs = Number(v);
+        this.handleResize(true);
+      });
+    fPost
+      .add(params, "paletteSnap")
+      .name("PICO-8 Palette Snap")
+      .onChange((v: boolean) => {
+        this.postEnabled = v;
+        this.quantMat.uniforms.enable.value = v ? 1 : 0;
+      });
+    fPost
+      .add(params, "dither", 0, 0.12, 0.005)
+      .name("Bayer Dither")
+      .onChange((v: number) => {
+        this.quantMat.uniforms.dither.value = v;
+      });
+    fPost
+      .add(params, "bloomGain", 0, 0.25, 0.01)
+      .name("Ring Bloom")
+      .onChange((v: number) => {
+        this.quantMat.uniforms.bloomGain.value = v;
+      });
+    fPost
+      .add(params, "vignette", 0, 2.5, 0.05)
+      .name("Vignette")
+      .onChange((v: number) => {
+        this.quantMat.uniforms.vig.value = v;
+      });
+
+    const fLights = this.gui.addFolder("Dusk Lighting");
+    fLights
+      .add(params, "sunIntensity", 0, 6, 0.1)
+      .name("Window Sun")
+      .onChange((v: number) => {
+        this.sunLight.intensity = v;
+      });
+    fLights
+      .add(params, "rimIntensity", 0, 6, 0.1)
+      .name("Warm Rim")
+      .onChange((v: number) => {
+        this.rimLight.intensity = v;
+      });
+    fLights
+      .add(params, "keyIntensity", 0, 6, 0.1)
+      .name("Key Spot")
+      .onChange((v: number) => {
+        this.keySpotLight.intensity = v;
+      });
+    fLights
+      .add(params, "screenGlow", 0, 4, 0.1)
+      .name("CRT Glow")
+      .onChange((v: number) => {
+        this.baseScreenGlow = v;
+        this.screenLight.intensity = v;
+      });
+
+    const fCrt = this.gui.addFolder("Crisp CRT");
+    fCrt
+      .add(params, "crtCurve", 0, 0.2, 0.01)
+      .name("Barrel Curve")
+      .onChange((v: number) => {
+        this.crtMat.uniforms.uCurve.value = v;
+      });
+    fCrt
+      .add(params, "crtScanlines", 0, 0.6, 0.02)
+      .name("Scanline Depth")
+      .onChange((v: number) => {
+        this.crtMat.uniforms.uScanIntensity.value = v;
+      });
+    fCrt.add(params, "uvTest").name("Apply UV Test Card");
+  }
+
+  private activeBenchmarkPromise: Promise<BenchResult> | null = null;
+
+  /**
+   * Runs the scripted M1(c) performance benchmark across all 4 states:
+   * Create orbit -> Build dolly -> Play with house game -> Switch pixel-dissolve.
+   */
+  public async runBenchmark(
+    opts: { fast?: boolean; durationSec?: number } = {}
+  ): Promise<BenchResult> {
+    if (this.activeBenchmarkPromise) {
+      return this.activeBenchmarkPromise;
+    }
+    this.activeBenchmarkPromise = this.executeBenchmark(opts).finally(() => {
+      this.activeBenchmarkPromise = null;
+    });
+    return this.activeBenchmarkPromise;
+  }
+
+  private async executeBenchmark(
+    opts: { fast?: boolean; durationSec?: number } = {}
+  ): Promise<BenchResult> {
+    if (typeof window !== "undefined") {
+      window.__BENCH_RUNNING__ = true;
+    }
+
+    const isFast =
+      opts.fast ??
+      (typeof window !== "undefined" &&
+        new URLSearchParams(window.location.search).get("bench") === "fast");
+    const totalSec = opts.durationSec ?? (isFast ? 6.5 : 30);
+
+    // Detect WebGL renderer string (hardware vs SwiftShader software WebGL)
+    let rendererStr = "unknown";
+    try {
+      const gl = this.renderer.getContext();
+      const dbgInfo = gl.getExtension("WEBGL_debug_renderer_info");
+      rendererStr = dbgInfo
+        ? String(gl.getParameter(dbgInfo.UNMASKED_RENDERER_WEBGL))
+        : String(gl.getParameter(gl.RENDERER));
+    } catch {
+      // ignore
+    }
+    const isSoftwareRenderer = /swiftshader|llvmpipe|software|basic render/i.test(
+      rendererStr
+    );
+
+    // Warm-up 15 frames before recording
+    for (let i = 0; i < 15; i++) {
+      await new Promise((r) => requestAnimationFrame(r));
+    }
+
+    this.benchRecording = {
+      frameTimes: [],
+      drawCalls: [],
+      triangles: [],
+      lastFrameStamp: performance.now(),
+    };
+
+    const startMs = performance.now();
+    const createEnd = totalSec * 0.25;
+    const buildEnd = totalSec * 0.5;
+    const playEnd = totalSec * 0.85;
+
+    // Create stage
+    this.setPreviewState({
+      step: "create",
+      qStep: "hero",
+      name: "PLAYER 1",
+      genre: "runner",
+      hero: "a fox in a tiny blue scarf",
+      vibe: "sunset",
+    });
+    this.setStepCamera("create");
+
+    let phase = 1;
+    while (
+      (performance.now() - startMs) / 1000 < totalSec ||
+      this.benchRecording.frameTimes.length < 120
+    ) {
+      const elapsedSec = (performance.now() - startMs) / 1000;
+      if (phase === 1 && elapsedSec >= createEnd) {
+        phase = 2;
+        const foxSkin = getMockSkinCanvases("fox");
+        this.mockBuildCtx = {
+          fullMq: foxSkin.marquee,
+          fullSd: foxSkin.side,
+          blankMq: pendingMarquee(""),
+          blankSd: blankSide(),
+        };
+        this.setPreviewState({
+          step: "build",
+          buildMode: true,
+          buildTitle: "FOXFIRE RUN",
+          genre: "runner",
+        });
+        this.setStepCamera("build");
+      } else if (phase === 2 && elapsedSec >= buildEnd) {
+        phase = 3;
+        this.mockBuildCtx = null;
+        this.applyMockGameSkin("fox");
+        this.setPreviewState({
+          step: "play",
+          buildMode: false,
+          mockGameKey: "fox",
+          genre: "runner",
+        });
+        this.setStepCamera("play");
+      } else if (phase === 3 && elapsedSec >= playEnd) {
+        phase = 4;
+        const cometSkin = getMockSkinCanvases("comet");
+        this.setPreviewState({
+          step: "switch",
+          buildMode: false,
+        });
+        this.setStepCamera("switch");
+        this.startSwitchTransition({
+          marquee: cometSkin.marquee,
+          side: cometSkin.side,
+          trim: cometSkin.def.trim,
+          body: cometSkin.def.body,
+          btn: cometSkin.def.btn,
+        });
+      }
+
+      await new Promise((r) => requestAnimationFrame(r));
+    }
+
+    const rec = this.benchRecording;
+    this.benchRecording = null;
+
+    const sortedTimes = [...rec.frameTimes].sort((a, b) => a - b);
+    const p50Ms =
+      sortedTimes[Math.floor(sortedTimes.length * 0.5)] ?? 0;
+    const p95Ms =
+      sortedTimes[Math.floor(sortedTimes.length * 0.95)] ?? 0;
+    const afterWarmup = rec.frameTimes.slice(Math.min(10, rec.frameTimes.length - 1));
+    const maxMsAfterWarmup =
+      afterWarmup.length > 0 ? Math.max(...afterWarmup) : 0;
+    const maxDrawCalls =
+      rec.drawCalls.length > 0 ? Math.max(...rec.drawCalls) : 0;
+    const maxTriangles =
+      rec.triangles.length > 0 ? Math.max(...rec.triangles) : 0;
+    const avgDrawCalls =
+      rec.drawCalls.length > 0
+        ? Math.round(
+            rec.drawCalls.reduce((a, b) => a + b, 0) / rec.drawCalls.length
+          )
+        : 0;
+    const avgTriangles =
+      rec.triangles.length > 0
+        ? Math.round(
+            rec.triangles.reduce((a, b) => a + b, 0) / rec.triangles.length
+          )
+        : 0;
+
+    const geometryBudgetPassed =
+      maxDrawCalls <= 120 && maxTriangles <= 250_000;
+    const timingPassed =
+      isSoftwareRenderer || (p95Ms <= 16.7 && maxMsAfterWarmup <= 50);
+
+    const result: BenchResult = {
+      mode: isFast ? "fast" : "full",
+      frames: rec.frameTimes.length,
+      durationMs: Math.round(performance.now() - startMs),
+      p50Ms: Number(p50Ms.toFixed(2)),
+      p95Ms: Number(p95Ms.toFixed(2)),
+      maxMsAfterWarmup: Number(maxMsAfterWarmup.toFixed(2)),
+      maxDrawCalls,
+      maxTriangles,
+      avgDrawCalls,
+      avgTriangles,
+      renderer: rendererStr,
+      isSoftwareRenderer,
+      passed: geometryBudgetPassed && timingPassed,
+    };
+
+    if (typeof window !== "undefined") {
+      window.__BENCH_RESULT__ = result;
+      window.__BENCH_RUNNING__ = false;
+      this.renderBenchBadge(result);
+    }
+
+    return result;
+  }
+
+  private renderBenchBadge(res: BenchResult): void {
+    if (typeof document === "undefined") return;
+    let badge = document.getElementById("bench-result-badge");
+    if (!badge) {
+      badge = document.createElement("div");
+      badge.id = "bench-result-badge";
+      document.body.appendChild(badge);
+    }
+    badge.setAttribute("data-bench-done", "true");
+    badge.style.cssText =
+      "position:fixed;left:24px;top:80px;z-index:9999;padding:16px 20px;background:#231017;border:3px solid #48213D;color:#FFF1E8;font:500 13px 'JetBrains Mono',monospace;box-shadow:0 4px 0 #0A0407;line-height:1.6;";
+    badge.innerHTML = `
+      <div style="color:#FFEC27;font-weight:700;margin-bottom:4px;">?bench ${res.passed ? "PASS" : "FAIL"} (${res.frames} frames)</div>
+      <div>p50: ${res.p50Ms} ms · p95: ${res.p95Ms} ms · max: ${res.maxMsAfterWarmup} ms</div>
+      <div>draw calls: ${res.maxDrawCalls} / 120 · tris: ${res.maxTriangles.toLocaleString()} / 250,000</div>
+      <div style="opacity:0.65;font-size:11px;">renderer: ${res.renderer}${res.isSoftwareRenderer ? " (software WebGL — frame-time waived per §1.4)" : ""}</div>
+    `;
+  }
+
+  public getRendererInfo(): { calls: number; triangles: number } {
+    if (!this.renderer) return { calls: 0, triangles: 0 };
+    return {
+      calls: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
+    };
+  }
+
+  public setParallaxEnabled(enabled: boolean): void {
+    this.parallaxEnabled = enabled;
+    if (!enabled) {
+      this.pointerTargetX = 0;
+      this.pointerTargetY = 0;
+    }
+  }
+
+  public isParallaxEnabled(): boolean {
+    return this.parallaxEnabled;
+  }
+
+  public setPaletteSnapEnabled(enabled: boolean): void {
+    this.postEnabled = enabled;
+    if (this.quantMat?.uniforms?.enable) {
+      this.quantMat.uniforms.enable.value = enabled ? 1 : 0;
+    }
+  }
+
+  public isPaletteSnapEnabled(): boolean {
+    return this.postEnabled;
+  }
+
+  public destroy(): void {
+    this.destroyed = true;
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
+    window.removeEventListener("resize", this.boundOnWindowResize);
+    window.removeEventListener("pointermove", this.boundOnPointerMove);
+    window.removeEventListener("blur", this.boundOnPointerReset);
+    if (typeof document !== "undefined" && document.documentElement) {
+      document.documentElement.removeEventListener(
+        "mouseleave",
+        this.boundOnPointerReset
+      );
+    }
+
+    this.gui?.destroy();
+    this.gui = null;
+    this.controls?.dispose();
+    this.rtScene?.dispose();
+    this.rtPost?.dispose();
+    this.renderer?.dispose();
+    if (this.renderer?.domElement?.parentNode) {
+      this.renderer.domElement.parentNode.removeChild(this.renderer.domElement);
+    }
+  }
+}
+
+export default ArcadeStage;
