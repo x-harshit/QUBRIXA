@@ -125,3 +125,130 @@ export function create(engine, card) {
         if (e.flash > 0) e.flash -= dt;
         if (e.kind === 2) {
           if (e.y < 30) e.y += e.vy * dt;
+          else e.y += 6 * dt;
+          e.x = Math.max(16, Math.min(274, 145 + Math.sin(engine.time * 2.0 + e.phase) * 76));
+        } else if (e.kind === 1) {
+          e.y += e.vy * dt;
+          e.x += Math.sign(x - e.x) * 62 * dt;
+        } else {
+          e.y += e.vy * dt;
+          e.x = Math.max(12, Math.min(284, e.baseX + Math.sin(engine.time * 3 + e.phase) * 24));
+        }
+        e.fireCd -= dt;
+        if (e.fireCd <= 0 && e.y > 14 && e.y < 142 && e.kind !== 1) {
+          const dx = (x + 8) - (e.x + 8), dy = Math.max(36, (y + 8) - (e.y + 8));
+          const len = Math.hypot(dx, dy) || 1, bspd = 92 + Math.min(48, engine.time);
+          const vx = (dx / len) * bspd, vy = (dy / len) * bspd;
+          eBullets.push({ x: e.x + 11, y: e.y + 12, vx, vy });
+          if (e.kind === 2) {
+            eBullets.push({ x: e.x + 6, y: e.y + 12, vx: vx - 34, vy }, { x: e.x + 18, y: e.y + 12, vx: vx + 34, vy });
+          }
+          e.fireCd = e.kind === 2 ? 1.15 : Math.max(0.9, 2.0 - engine.time * 0.01);
+        }
+      }
+
+      for (const e of enemies) {
+        const hitW = e.kind === 2 ? 16 : 11, hitH = e.kind === 2 ? 12 : 10;
+        for (const b of bullets) {
+          if (e.hp > 0 && b.y > -50 && Math.abs(b.x - (e.x + hitW - 2)) < hitW && Math.abs(b.y - (e.y + 8)) < hitH) {
+            e.hp--; e.flash = 0.1; b.y = -99;
+            if (e.hp <= 0) {
+              const pts = e.kind === 2 ? 100 : e.kind === 1 ? 25 : 15;
+              engine.score(pts); engine.sfx("explode");
+              explode(e.x + 10, e.y + 8, e.kind === 2 ? 8 : P.accent1, e.kind === 2 ? 16 : 10);
+              if (e.kind === 2) {
+                engine.shake(6, 2); cells.push({ x: e.x + 8, y: e.y + 6, vy: 46 });
+                rubies.push({ x: e.x + 2, y: e.y + 8, vy: 42, phase: 0, collected: false }, { x: e.x + 18, y: e.y + 8, vy: 42, phase: 2, collected: false });
+                addPopup("BOSS +100", e.x + 14, e.y, P.accent2);
+              } else {
+                if (engine.rng() < (e.kind === 1 ? 0.55 : 0.35)) {
+                  rubies.push({ x: e.x + 4, y: e.y + 4, vy: 44, phase: engine.rng() * 6, collected: false });
+                } else if (engine.rng() < 0.25) {
+                  cells.push({ x: e.x + 4, y: e.y + 4, vy: 48 });
+                }
+              }
+            } else {
+              engine.sfx("hit");
+            }
+          }
+        }
+      }
+
+      function hitPlayer() {
+        if (inv > 0) return;
+        lives--; inv = 1.5;
+        engine.lives(lives); engine.sfx("hit"); engine.shake(8, 2);
+        explode(x + 10, y + 8, P.fg, 10);
+        if (lives <= 0) engine.gameOver(`${heroName} LOST`);
+      }
+
+      for (const e of enemies) {
+        if (inv <= 0 && e.hp > 0 && Math.abs((e.x + 10) - (x + 10)) < 13 && Math.abs((e.y + 8) - (y + 8)) < 12) {
+          e.hp -= e.kind === 2 ? 1 : 99; hitPlayer();
+        }
+      }
+      const killedOnFrame = enemies.some((e) => e.hp <= 0);
+      enemies = enemies.filter((e) => e.hp > 0 && e.y < 210);
+      if (killedOnFrame && enemies.length === 0 && !waveCleared) {
+        waveCleared = true; engine.score(50);
+        addPopup("WAVE CLEAR +50", 160, 86, P.accent2);
+      }
+
+      for (const eb of eBullets) { eb.x += eb.vx * dt; eb.y += eb.vy * dt; }
+      eBullets = eBullets.filter((eb) => {
+        if (Math.abs(eb.x - (x + 10)) < 8 && Math.abs(eb.y - (y + 9)) < 8) {
+          hitPlayer(); return false;
+        }
+        return eb.y < 208 && eb.y > -10 && eb.x > -10 && eb.x < 330;
+      });
+
+      for (const p of particles) { p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt; }
+      particles = particles.filter((p) => p.life > 0);
+      for (const pop of popups) { pop.y -= 22 * dt; pop.life -= dt; }
+      popups = popups.filter((pop) => pop.life > 0);
+    },
+
+    draw(g) {
+      g.cls(16);
+      g.dither(0, 0, 320, 72, 16, P.bg, 1);
+      g.dither(0, 72, 320, 72, P.bg, 17, 1);
+      g.dither(0, 144, 320, 56, 17, P.fg, 1);
+      g.circ(248, 56, 22, P.fg);
+      g.circ(248, 56, 16, P.accent2);
+      g.line(218, 62, 278, 50, P.accent1);
+
+      for (let i = 0; i < 32; i++) {
+        const sx = (i * 73) % 320, spd = (i % 3) + 1;
+        const sy = ((i * 41 + engine.frame * spd) % 200) | 0;
+        g.pset(sx, sy, spd === 3 ? 7 : P.accent1);
+      }
+
+      for (const c of cells) g.spr(cellSpr, c.x, c.y, { scale: 2 });
+      for (const rb of rubies) g.spr(((engine.frame >> 3) & 1) ? ruby1 : ruby2, rb.x, rb.y, { scale: 2 });
+      for (const e of enemies) {
+        const spr = e.kind === 2 ? bossSpr : e.kind === 1 ? diverSpr : (((engine.frame >> 3) & 1) ? jelly1 : jelly2);
+        g.spr(spr, e.x, e.y, { scale: 2, flash: e.flash > 0 ? 7 : undefined });
+        if (e.kind === 2) {
+          g.rect(e.x, e.y - 5, 30, 3, 16);
+          g.rect(e.x, e.y - 5, Math.round((30 * e.hp) / e.maxHp), 3, e.flash > 0 ? 7 : 8);
+        }
+      }
+
+      for (const b of bullets) g.rect(b.x - 1, b.y, 2, 6, P.accent2);
+      for (const eb of eBullets) {
+        g.circ(eb.x, eb.y, 2, 8);
+        g.pset(eb.x, eb.y, 7);
+      }
+      if (empRadius > 0) {
+        g.circb(x + 11, y + 10, empRadius | 0, 12);
+        g.circb(x + 11, y + 10, Math.max(1, (empRadius - 3) | 0), 7);
+      }
+      if (inv <= 0 || engine.frame % 6 < 3) {
+        g.spr(((engine.frame >> 2) & 1) ? ship1 : ship2, x, y, { scale: 2 });
+      }
+      for (const p of particles) g.rect(p.x, p.y, 2, 2, p.col);
+      for (const pop of popups) g.text(pop.txt, pop.x, pop.y, pop.col, { align: "center" });
+      engine.hud(g);
+    },
+  };
+}

@@ -103,3 +103,109 @@ export function create(engine, card) {
             break;
           }
         }
+      }
+
+      for (const gm of gems) {
+        if (!gm.collected && Math.abs(gm.x - (hx + 8)) < 16 && Math.abs(gm.y - (hy + 8)) < 16) {
+          gm.collected = true; engine.collect(1); engine.score(20); engine.sfx("star");
+          burst(gm.x + 8, gm.y + 8, [10, 7, 9], 9); addPopup("+1 STAR", gm.x + 8, gm.y - 4, 10);
+        }
+      }
+
+      const flagPlat = platforms[[6, 4, 5][(stage - 1) % 3]];
+      const flagX = flagPlat.x + flagPlat.w / 2 - 8, flagY = flagPlat.y - 18;
+      if (Math.abs(hx - flagX) < 18 && Math.abs(hy - flagY) < 20) {
+        stage++; engine.score(50); engine.sfx("win"); spawnGems();
+        vy = -175; jumpsLeft = 2; lavaY = Math.min(198, lavaY + 14);
+        burst(flagX + 8, flagY + 8, P.accent2, 12); addPopup("STAGE " + stage, flagX + 8, flagY - 6, 7);
+      }
+      if (gems.every((gm) => gm.collected)) {
+        engine.score(40); engine.sfx("powerup"); spawnGems(); addPopup("STARS +40", 160, 64, 10);
+      }
+
+      function hurtHero(reason) {
+        if (inv > 0) return;
+        lives--; inv = 1.6; engine.lives(lives); engine.sfx("hit"); engine.shake(8, 2);
+        vy = -155; burst(hx + 12, hy + 12, 8, 8);
+        if (lives <= 0) engine.gameOver(heroName + " " + reason);
+      }
+
+      for (const b of beetles) {
+        if (b.dead > 0) { b.dead -= dt; continue; }
+        const p = platforms[b.platIdx];
+        b.offset += b.dir * b.spd * dt;
+        if (b.offset < 6) { b.offset = 6; b.dir = 1; }
+        else if (b.offset > p.w - 24) { b.offset = p.w - 24; b.dir = -1; }
+        b.x = p.x + b.offset; b.y = p.y - 16;
+
+        if (Math.abs((b.x + 12) - (hx + 12)) < 15 && Math.abs((b.y + 8) - (hy + 11)) < 14) {
+          if (vy > 20 && prevY + 18 <= b.y + 8) {
+            b.dead = 3.5; vy = -195; jumpsLeft = 2;
+            engine.score(30); engine.sfx("explode");
+            burst(b.x + 12, b.y + 8, P.accent2, 10); addPopup("+30", b.x + 12, b.y - 4, 7);
+          } else {
+            hurtHero("STUNG");
+          }
+        }
+      }
+
+      if (engine.time > 8) lavaY = Math.max(152, lavaY - 3.0 * dt);
+      if (hy + 20 >= lavaY) {
+        hy = Math.min(hy, lavaY - 22);
+        hurtHero("MELTED");
+      }
+
+      for (const s of sparks) { s.x += s.vx * dt; s.y += s.vy * dt; s.life -= dt; }
+      sparks = sparks.filter((s) => s.life > 0);
+      for (const p of popups) { p.y -= 18 * dt; p.life -= dt; }
+      popups = popups.filter((p) => p.life > 0);
+    },
+
+    draw(g) {
+      g.dither(0, 0, 320, 64, 17, P.bg, 1);
+      g.dither(0, 64, 320, 72, P.bg, P.fg, 1);
+      g.dither(0, 136, 320, 64, P.fg, 18, 2);
+      g.circ(64, 54, 22, P.accent2); g.circ(64, 54, 14, 7);
+      for (let i = 0; i < 6; i++) {
+        const cx = (((i * 68 - (engine.time * 12) | 0) % 360) + 360) % 360 - 24, cy = 24 + (i % 3) * 16;
+        g.rect(cx, cy, 26, 5, 7); g.rect(cx + 4, cy - 3, 16, 3, 7);
+      }
+
+      g.rect(0, 20, 6, 180, 16); g.rect(1, 20, 4, 180, P.fg);
+      g.rect(314, 20, 6, 180, 16); g.rect(315, 20, 4, 180, P.fg);
+      for (let wy = 24; wy < 196; wy += 14) {
+        g.rect(1, wy, 4, 2, P.accent1); g.rect(315, wy, 4, 2, P.accent1);
+      }
+
+      for (const p of platforms) {
+        g.rect(p.x, p.y, p.w, 9, 16);
+        g.rect(p.x + 1, p.y + 1, p.w - 2, 4, P.fg);
+        g.rect(p.x + 1, p.y, p.w - 2, 2, P.accent1);
+        for (let tx = p.x + 6; tx < p.x + p.w - 6; tx += 12) g.rect(tx, p.y + 5, 4, 2, P.accent2);
+      }
+
+      const flagPlat = platforms[[6, 4, 5][(stage - 1) % 3]];
+      g.spr((engine.frame >> 3) & 1 ? flag2 : flag1, flagPlat.x + flagPlat.w / 2 - 8, flagPlat.y - 18, { scale: 2 });
+      for (const gm of gems) {
+        if (!gm.collected) g.spr(((engine.frame >> 3) & 1) ? star1 : star2, gm.x, gm.y + Math.sin(engine.time * 5 + gm.x) * 2, { scale: 2 });
+      }
+      for (const b of beetles) {
+        if (b.dead <= 0) g.spr((engine.frame >> 3) & 1 ? beetle2 : beetle1, b.x, b.y, { scale: 2, flipX: b.dir < 0 });
+      }
+      const hSpr = !grounded || (engine.frame >> 4) & 1 ? slimeAir : slimeIdle;
+      if (inv <= 0 || engine.frame % 6 < 3) g.spr(hSpr, hx, hy, { scale: 2, flipX: facingLeft });
+
+      const ly = lavaY | 0;
+      g.rect(0, ly, 320, 200 - ly, 8);
+      g.dither(0, ly, 320, 5, P.accent1, P.accent2, 2);
+      for (let lx = 8; lx < 312; lx += 16) {
+        const crest = Math.sin(engine.time * 5 + lx * 0.2) * 2;
+        g.circ(lx, ly + crest, 3, P.accent2);
+        if (crest < -0.8) g.pset(lx, ly - 3, 7);
+      }
+      for (const s of sparks) g.rect(s.x, s.y, 2, 2, s.col);
+      for (const p of popups) g.text(p.txt, p.x, p.y, p.col, { align: "center" });
+      engine.hud(g);
+    },
+  };
+}
