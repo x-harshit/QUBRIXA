@@ -1494,3 +1494,751 @@ export class StoryGameEngine {
               x: b.x + b.facing * 20,
               y: b.y - 42,
               vx: Math.cos(baseAng) * spd,
+              vy: Math.sin(baseAng) * spd,
+              radius: 7,
+              fromPlayer: false,
+              kind: "boss",
+              dmg: 1,
+              gravity: 0,
+              life: 2.5,
+              pierce: false,
+              hitIds: new Set(),
+            });
+          }
+          this.callbacks.onSfx("boss");
+        } else if (b.attackCycle === 1) {
+          b.state = "dash";
+          b.stateTimer = 0.72;
+          b.vx = b.facing * 145 * speedBoost;
+        } else {
+          b.state = "move";
+          b.stateTimer = 1.05;
+          b.vx = b.facing * 72 * speedBoost;
+        }
+      }
+    } else if (b.state === "dash" || b.state === "move") {
+      b.x += b.vx * dt;
+      b.x = Math.max(b.arenaMinX + 42, Math.min(b.arenaMaxX - 42, b.x));
+      if (b.stateTimer <= 0) {
+        b.state = "idle";
+        b.stateTimer = b.phase === 2 ? 0.62 : 0.95;
+      }
+    } else if (b.state === "attack") {
+      if (b.stateTimer <= 0) {
+        b.state = "idle";
+        b.stateTimer = b.phase === 2 ? 0.6 : 0.9;
+      }
+    }
+
+    // Boss contact damage
+    if (
+      !p.dead &&
+      Math.abs(p.x - b.x) < 32 &&
+      p.y > b.y - 68 &&
+      p.y - p.h < b.y
+    ) {
+      this.hurtPlayer(1, p.x < b.x ? -1 : 1);
+    }
+  }
+
+  private updateProjectiles(dt: number): void {
+    const p = this.player;
+    const kept: Projectile[] = [];
+
+    for (const pr of this.projectiles) {
+      pr.life -= dt;
+      if (pr.life <= 0) continue;
+      pr.vy += pr.gravity * dt;
+      pr.x += pr.vx * dt;
+      pr.y += pr.vy * dt;
+
+      let alive = true;
+
+      if (pr.fromPlayer) {
+        // Enemy hits
+        for (const e of this.enemies) {
+          if (e.state === "dead" || pr.hitIds.has(e)) continue;
+          if (
+            Math.abs(pr.x - e.x) < e.w * 0.65 + pr.radius &&
+            pr.y > e.y - e.h - pr.radius &&
+            pr.y < e.y + pr.radius
+          ) {
+            pr.hitIds.add(e);
+            this.damageEnemy(e, pr.dmg, pr.vx >= 0 ? 1 : -1);
+            this.spawnVfx(pr.kind === "blue" ? "imp_blue" : "imp_common", pr.x, pr.y, 0.2, 0.5);
+            if (!pr.pierce) {
+              alive = false;
+              break;
+            }
+          }
+        }
+        // Boss hit
+        if (alive && this.boss && this.boss.active && !this.boss.defeated && !pr.hitIds.has(this.boss)) {
+          const b = this.boss;
+          if (
+            Math.abs(pr.x - b.x) < 34 + pr.radius &&
+            pr.y > b.y - 74 &&
+            pr.y < b.y
+          ) {
+            pr.hitIds.add(b);
+            this.damageBoss(pr.dmg);
+            this.spawnVfx(pr.kind === "blue" ? "imp_blue" : "imp_common", pr.x, pr.y, 0.22, 0.58);
+            if (!pr.pierce) alive = false;
+          }
+        }
+        // Block hit
+        if (alive) {
+          for (const blk of this.blocks) {
+            if (blk.broken || pr.hitIds.has(blk)) continue;
+            if (
+              pr.x + pr.radius > blk.x &&
+              pr.x - pr.radius < blk.x + blk.w &&
+              pr.y + pr.radius > blk.y &&
+              pr.y - pr.radius < blk.y + blk.h
+            ) {
+              pr.hitIds.add(blk);
+              this.damageBlock(blk, pr.dmg);
+              if (!pr.pierce) {
+                alive = false;
+                break;
+              }
+            }
+          }
+        }
+      } else {
+        // Enemy / Boss projectile hits player
+        if (
+          !p.dead &&
+          Math.abs(pr.x - p.x) < 10 + pr.radius &&
+          pr.y > p.y - p.h &&
+          pr.y < p.y + 4
+        ) {
+          this.hurtPlayer(pr.dmg, pr.vx >= 0 ? 1 : -1);
+          this.spawnVfx(pr.kind === "boss" ? "imp_boss" : "explosion", pr.x, pr.y, 0.28, 0.65);
+          alive = false;
+        } else if (pr.kind === "grenade" && pr.y >= GROUND_Y - 2) {
+          this.spawnVfx("rose", pr.x, GROUND_Y - 12, 0.34, 0.72);
+          this.callbacks.onSfx("explosion");
+          alive = false;
+        }
+      }
+
+      if (alive) kept.push(pr);
+    }
+
+    this.projectiles = kept;
+  }
+
+  private updatePickups(dt: number): void {
+    const p = this.player;
+    for (const pk of this.pickups) {
+      if (pk.collected) continue;
+      pk.bobOffset += dt * 4;
+      if (pk.vy !== 0) {
+        pk.vy = Math.min(260, pk.vy + 520 * dt);
+        pk.y += pk.vy * dt;
+        for (const plat of this.platforms) {
+          if (pk.x >= plat.x && pk.x <= plat.x + plat.w && pk.y >= plat.y - 8 && pk.y <= plat.y + 12) {
+            pk.y = plat.y - 8;
+            pk.vy = 0;
+          }
+        }
+      }
+      if (Math.hypot(p.x - pk.x, p.y - 14 - pk.y) < 24) {
+        pk.collected = true;
+        this.orbs += 1;
+        this.spawnVfx("item", pk.x, pk.y, 0.34, 0.62);
+        this.callbacks.onSfx("pickup");
+        if (pk.kind === "health") {
+          p.hp = Math.min(p.maxHp, p.hp + 2);
+          this.spawnFloat(pk.x, pk.y - 8, "+2 HP", "#6effa0");
+        } else if (pk.kind === "mana") {
+          p.mana = Math.min(p.maxMana, p.mana + 35);
+          this.spawnFloat(pk.x, pk.y - 8, "+35 MP", "#66d8ff");
+        } else if (pk.kind === "hp_up") {
+          p.maxHp = Math.min(10, p.maxHp + 1);
+          p.hp = p.maxHp;
+          this.spawnFloat(pk.x, pk.y - 10, "MAX HP +1!", "#ffec27");
+        } else if (pk.kind === "atk_up") {
+          p.attackBonus = Math.min(3, p.attackBonus + 1);
+          this.spawnFloat(pk.x, pk.y - 10, "POWER +1!", "#ff9944");
+        }
+      }
+    }
+
+    // Check chapter Relic!
+    if (this.relicSpawned && !this.cleared) {
+      if (Math.hypot(p.x - this.relicX, p.y - 16 - this.relicY) < 28) {
+        this.cleared = true;
+        this.spawnVfx("rose", this.relicX, this.relicY, 0.6, 1.3);
+        this.spawnVfx("item", this.relicX, this.relicY, 0.5, 1.1);
+        this.callbacks.onSfx("win");
+        this.showBanner(`${this.chapter.relicName.toUpperCase()} RECLAIMED!`, 2.5);
+        this.emitHud(true);
+        this.callbacks.onChapterClear({
+          chapterId: this.chapter.id,
+          kills: this.kills,
+          elapsedSec: Math.round(this.elapsedSec * 10) / 10,
+          maxHp: this.player.maxHp,
+          attackBonus: this.player.attackBonus,
+        });
+      }
+    }
+  }
+
+  private updateCheckpoints(dt: number): void {
+    const p = this.player;
+    for (const cp of this.checkpoints) {
+      if (cp.active) {
+        cp.animTime += dt;
+      } else if (Math.abs(p.x - cp.x) < 28 && Math.abs(p.y - cp.y) < 52) {
+        cp.active = true;
+        this.spawnX = cp.x;
+        this.spawnY = cp.y;
+        p.hp = p.maxHp;
+        p.mana = p.maxMana;
+        p.prayTimer = 0.65;
+        this.spawnVfx("sparks", cp.x, cp.y - 24, 0.4, 0.9);
+        this.spawnFloat(cp.x, cp.y - 54, "CHECKPOINT SAVED", "#66ffe0");
+        this.showBanner("CHECKPOINT ACTIVATED · HP RESTORED", 1.8);
+        this.callbacks.onSfx("checkpoint");
+        this.callbacks.onCheckpoint(cp.idx, p.maxHp, p.attackBonus);
+      }
+    }
+  }
+
+  private updateFlora(dt: number): void {
+    const p = this.player;
+    for (const fl of this.flora) {
+      if (fl.hitTimer > 0) fl.hitTimer = Math.max(0, fl.hitTimer - dt);
+      else if (Math.abs(p.x - fl.x) < 12 && Math.abs(p.y - fl.y) < 18 && Math.abs(p.vx) > 40) {
+        fl.hitTimer = 0.2;
+      }
+    }
+  }
+
+  private updateVfx(dt: number): void {
+    this.vfx = this.vfx.filter((v) => {
+      v.life += dt;
+      return v.life < v.maxLife;
+    });
+
+    this.debris = this.debris.filter((d) => {
+      d.life -= dt;
+      d.vy += 420 * dt;
+      d.x += d.vx * dt;
+      d.y += d.vy * dt;
+      return d.life > 0;
+    });
+
+    this.floats = this.floats.filter((f) => {
+      f.life -= dt;
+      f.y += f.vy * dt;
+      return f.life > 0;
+    });
+  }
+
+  private updateCamera(dt: number): void {
+    let targetX = this.player.x - VIEW_W * 0.36;
+    if (this.boss && this.boss.active && !this.boss.defeated) {
+      targetX = (this.boss.arenaMinX + this.boss.arenaMaxX) / 2 - VIEW_W / 2;
+    }
+    const clamped = Math.max(0, Math.min(this.chapter.lengthPx - VIEW_W, targetX));
+    this.cameraX += (clamped - this.cameraX) * Math.min(1, dt * 6.5);
+  }
+
+  private emitHud(force: boolean): void {
+    if (!force && !this.callbacks.onHudUpdate) return;
+    this.callbacks.onHudUpdate({
+      chapterId: this.chapter.id,
+      chapterTitle: this.chapter.title,
+      hp: this.player.hp,
+      maxHp: this.player.maxHp,
+      mana: Math.floor(this.player.mana),
+      maxMana: this.player.maxMana,
+      kills: this.kills,
+      orbs: this.orbs,
+      elapsedSec: this.elapsedSec,
+      checkpointReached: this.checkpoints.some((c) => c.active),
+      bossName:
+        this.boss && this.boss.active && !this.boss.defeated ? this.boss.name : null,
+      bossHp: this.boss ? this.boss.hp : 0,
+      bossMaxHp: this.boss ? this.boss.maxHp : 0,
+      bossPhase: this.boss ? this.boss.phase : 1,
+      statusBanner: this.bannerText,
+      relicCollected: this.cleared,
+      weaponMode: this.weaponMode,
+      attackBonus: this.player.attackBonus,
+      playerDead: this.player.dead,
+    });
+  }
+
+  // Rendering
+  private render(): void {
+    const ctx = this.ctx;
+    ctx.imageSmoothingEnabled = false;
+
+    const sx =
+      this.shakeTimer > 0 ? Math.round((Math.random() - 0.5) * this.shakeIntensity * 2) : 0;
+    const sy =
+      this.shakeTimer > 0 ? Math.round((Math.random() - 0.5) * this.shakeIntensity * 2) : 0;
+
+    ctx.save();
+    ctx.fillStyle = "#190c1b";
+    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+    ctx.translate(sx, sy);
+
+    this.drawParallax(ctx);
+    ctx.save();
+    ctx.translate(-Math.round(this.cameraX), 0);
+
+    this.drawPlatforms(ctx);
+    this.drawDropship(ctx);
+    this.drawFlora(ctx);
+    this.drawSpikes(ctx);
+    this.drawBlocks(ctx);
+    this.drawCheckpoints(ctx);
+    this.drawPickups(ctx);
+    this.drawEnemies(ctx);
+    this.drawBoss(ctx);
+    this.drawPlayer(ctx);
+    this.drawProjectiles(ctx);
+    this.drawVfx(ctx);
+    this.drawDebris(ctx);
+    this.drawFloats(ctx);
+
+    ctx.restore();
+    ctx.restore();
+  }
+
+  private drawParallax(ctx: CanvasRenderingContext2D): void {
+    const { bg1, bg2, bg3, bg4, bg5, bgP1, bgP2 } = this.sprites;
+    if (bg1) {
+      ctx.drawImage(bg1, 0, 0, VIEW_W, VIEW_H);
+    }
+    ctx.fillStyle = this.chapter.skyTint;
+    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+
+    // Floating circles (bg5)
+    if (bg5) {
+      const off5 = Math.round(-(this.cameraX * 0.08) % VIEW_W);
+      ctx.drawImage(bg5, off5, 22, VIEW_W, 126);
+      ctx.drawImage(bg5, off5 + VIEW_W, 22, VIEW_W, 126);
+    }
+
+    // Clouds (bg2)
+    if (bg2) {
+      const off2 = Math.round(-(this.cameraX * 0.14 + this.worldTime * 4) % VIEW_W);
+      ctx.globalAlpha = 0.85;
+      ctx.drawImage(bg2, off2, 0, VIEW_W, VIEW_H);
+      ctx.drawImage(bg2, off2 + VIEW_W, 0, VIEW_W, VIEW_H);
+      ctx.globalAlpha = 1;
+    }
+
+    // Distant mountains (bg3)
+    if (bg3) {
+      const off3 = Math.round(-(this.cameraX * 0.22) % VIEW_W);
+      ctx.drawImage(bg3, off3, VIEW_H - 160, VIEW_W, 128);
+      ctx.drawImage(bg3, off3 + VIEW_W, VIEW_H - 160, VIEW_W, 128);
+      ctx.fillStyle = this.chapter.mountainTint;
+      ctx.fillRect(0, VIEW_H - 160, VIEW_W, 128);
+    }
+
+    // Closer jagged cliffs (bg4)
+    if (bg4) {
+      const off4 = Math.round(-(this.cameraX * 0.36) % VIEW_W);
+      ctx.drawImage(bg4, off4, VIEW_H - 134, VIEW_W, 118);
+      ctx.drawImage(bg4, off4 + VIEW_W, VIEW_H - 134, VIEW_W, 118);
+      ctx.fillStyle = this.chapter.cliffTint;
+      ctx.fillRect(0, VIEW_H - 120, VIEW_W, 120);
+    }
+
+    // Ambient floating dust particles
+    for (const p of this.bgParticles) {
+      const img = p.kind === 0 ? bgP1 : bgP2;
+      if (img) ctx.drawImage(img, Math.round(p.x), Math.round(p.y));
+    }
+  }
+
+  private drawPlatforms(ctx: CanvasRenderingContext2D): void {
+    const tiles = this.sprites.tileset;
+    for (const plat of this.platforms) {
+      if (plat.x + plat.w < this.cameraX - 32 || plat.x > this.cameraX + VIEW_W + 32) {
+        continue;
+      }
+      if (!tiles) {
+        ctx.fillStyle = plat.style === "crimson" ? "#4a1b34" : "#3a212e";
+        ctx.fillRect(plat.x, plat.y, plat.w, plat.h);
+        ctx.fillStyle = plat.style === "crimson" ? "#ff5566" : "#ffbe44";
+        ctx.fillRect(plat.x, plat.y, plat.w, 6);
+        continue;
+      }
+
+      if (plat.style === "float") {
+        // Horizontal thin platform from Tileset row 3 (y=48, h=16)
+        const cols = Math.ceil(plat.w / 16);
+        for (let i = 0; i < cols; i++) {
+          const sx = i === 0 ? 0 : i === cols - 1 ? 32 : 16;
+          ctx.drawImage(tiles, sx, 48, 16, 16, plat.x + i * 16, plat.y, 16, 16);
+        }
+      } else {
+        const isCrimson = plat.style === "crimson";
+        const ty = isCrimson ? 64 : 0;
+        const cols = Math.ceil(plat.w / 16);
+        const rows = Math.ceil(plat.h / 16);
+        for (let c = 0; c < cols; c++) {
+          const sx = c === 0 ? 0 : c === cols - 1 ? 32 : 16;
+          for (let r = 0; r < rows; r++) {
+            const sy = r === 0 ? ty : r === rows - 1 ? ty + 32 : ty + 16;
+            ctx.drawImage(tiles, sx, sy, 16, 16, plat.x + c * 16, plat.y + r * 16, 16, 16);
+          }
+        }
+      }
+    }
+  }
+
+  private drawDropship(ctx: CanvasRenderingContext2D): void {
+    if (!this.hasShip || !this.sprites.props) return;
+    // Sci-fi landing ship sits at x=112..224, y=0..48 in props.png
+    const shipX = this.chapter.id === 1 ? 20 : this.chapter.lengthPx - 142;
+    ctx.drawImage(this.sprites.props, 112, 0, 112, 48, shipX, GROUND_Y - 46, 112, 48);
+  }
+
+  private drawFlora(ctx: CanvasRenderingContext2D): void {
+    for (const fl of this.flora) {
+      if (fl.x < this.cameraX - 40 || fl.x > this.cameraX + VIEW_W + 40) continue;
+      const hit = fl.hitTimer > 0;
+      if (fl.kind === "plant1") {
+        const img = hit ? this.sprites.plant1Hit : this.sprites.plant1Idle;
+        const frames = hit ? 4 : 8;
+        drawStripFrameCenter(ctx, img, (this.worldTime * (hit ? 14 : 6)) % frames, frames, fl.x, fl.y - 8, 1);
+      } else if (fl.kind === "plant3") {
+        const img = hit ? this.sprites.plant3Hit : this.sprites.plant3Idle;
+        const frames = hit ? 4 : 10;
+        drawStripFrameCenter(ctx, img, (this.worldTime * (hit ? 14 : 6)) % frames, frames, fl.x, fl.y - 8, 1);
+      } else if (fl.kind === "fungus1") {
+        drawStripFrameCenter(ctx, this.sprites.fungus1Idle, (this.worldTime * 5) % 10, 10, fl.x, fl.y - 8, 1);
+      } else {
+        drawStripFrameCenter(ctx, this.sprites.fungus2Idle, (this.worldTime * 5) % 10, 10, fl.x, fl.y - 8, 1);
+      }
+    }
+  }
+
+  private drawSpikes(ctx: CanvasRenderingContext2D): void {
+    const img = this.sprites.spike;
+    const frame = Math.floor(this.worldTime * 6) % 6;
+    for (const sp of this.spikes) {
+      for (let i = 0; i < sp.count; i++) {
+        if (img) {
+          ctx.drawImage(img, frame * 16, 0, 16, 16, sp.x + i * 16, sp.y, 16, 16);
+        } else {
+          ctx.fillStyle = "#c0cbe0";
+          ctx.fillRect(sp.x + i * 16 + 3, sp.y + 2, 10, 14);
+        }
+      }
+    }
+  }
+
+  private drawBlocks(ctx: CanvasRenderingContext2D): void {
+    for (const blk of this.blocks) {
+      if (blk.broken) continue;
+      const img = blk.kind === "blue" ? this.sprites.blueBlock : this.sprites.commonBlock;
+      if (img) {
+        ctx.drawImage(img, blk.x, blk.y, blk.w, blk.h);
+      } else {
+        ctx.fillStyle = blk.kind === "blue" ? "#3399ff" : "#aa6644";
+        ctx.fillRect(blk.x, blk.y, blk.w, blk.h);
+      }
+    }
+  }
+
+  private drawCheckpoints(ctx: CanvasRenderingContext2D): void {
+    const img = this.sprites.checkpoint;
+    for (const cp of this.checkpoints) {
+      if (!img) {
+        ctx.fillStyle = cp.active ? "#38ffbe" : "#667799";
+        ctx.fillRect(cp.x - 10, cp.y - 54, 20, 54);
+        continue;
+      }
+      // 21 frames of 112x104
+      const frame = cp.active ? 14 + (Math.floor(cp.animTime * 8) % 6) : 0;
+      ctx.drawImage(
+        img,
+        frame * 112,
+        0,
+        112,
+        104,
+        Math.round(cp.x - 39),
+        Math.round(cp.y - 68),
+        78,
+        72
+      );
+      if (cp.active) {
+        ctx.fillStyle = "rgba(102, 255, 224, 0.14)";
+        ctx.fillRect(cp.x - 12, cp.y - 56, 24, 52);
+      }
+    }
+  }
+
+  private drawPickups(ctx: CanvasRenderingContext2D): void {
+    for (const pk of this.pickups) {
+      if (pk.collected) continue;
+      const by = pk.y + Math.sin(pk.bobOffset) * 3;
+      if (pk.kind === "health") {
+        drawStripFrameCenter(ctx, this.sprites.healthOrb, (this.worldTime * 8) % 7, 7, pk.x, by, 0.72);
+      } else if (pk.kind === "mana") {
+        drawStripFrameCenter(ctx, this.sprites.manaOrb, (this.worldTime * 8) % 7, 7, pk.x, by, 0.72);
+      } else if (pk.kind === "hp_up") {
+        drawStripFrameCenter(ctx, this.sprites.healthUpgrade, (this.worldTime * 8) % 6, 6, pk.x, by, 1.15);
+      } else if (pk.kind === "atk_up") {
+        drawStripFrameCenter(ctx, this.sprites.ammoUpgrade, (this.worldTime * 8) % 6, 6, pk.x, by, 1.15);
+      }
+    }
+
+    // Chapter Relic Goal
+    if (this.relicSpawned && !this.cleared) {
+      const rKey = RELIC_KEY_FOR_CHAPTER[this.chapter.id] || "relicCoin";
+      const rImg = this.sprites[rKey];
+      const by = this.relicY + Math.sin(this.worldTime * 4) * 5;
+      // Glow halo
+      ctx.save();
+      ctx.fillStyle = this.chapter.ambientGlow;
+      ctx.globalAlpha = 0.25 + Math.sin(this.worldTime * 6) * 0.1;
+      ctx.beginPath();
+      ctx.arc(this.relicX, by, 20, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      if (rImg) {
+        ctx.drawImage(rImg, Math.round(this.relicX - 13), Math.round(by - 13), 26, 26);
+      }
+    }
+  }
+
+  private drawEnemies(ctx: CanvasRenderingContext2D): void {
+    for (const e of this.enemies) {
+      if (e.state === "dead") continue;
+      if (e.x < this.cameraX - 60 || e.x > this.cameraX + VIEW_W + 60) continue;
+      const flip = e.facing === 1;
+      if (e.kind === "slime") {
+        const row = e.state === "hurt" ? 2 : 4;
+        const frames = e.state === "hurt" ? 4 : 5;
+        drawGridFrame(ctx, this.sprites.slimeSheet, Math.floor(e.animTime * 8) % frames, row, 59, 43, e.x, e.y + 1, 1, flip);
+      } else if (e.kind === "flyer") {
+        const row = e.state === "hurt" ? 3 : 2;
+        const frames = e.state === "hurt" ? 4 : 9;
+        drawGridFrame(ctx, this.sprites.flyerSheet, Math.floor(e.animTime * 10) % frames, row, 59, 43, e.x, e.y + 8, 1, flip);
+      } else if (e.kind === "biped") {
+        const row = e.state === "hurt" ? 3 : 6;
+        const frames = e.state === "hurt" ? 4 : 8;
+        drawGridFrame(ctx, this.sprites.bipedSheet, Math.floor(e.animTime * 9) % frames, row, 59, 43, e.x, e.y + 1, 1, flip);
+      } else {
+        const row = e.state === "hurt" ? 2 : e.state === "attack" ? 0 : 4;
+        const frames = e.state === "hurt" ? 5 : e.state === "attack" ? 6 : 10;
+        drawGridFrame(ctx, this.sprites.grenadeSheet, Math.floor(e.animTime * 9) % frames, row, 59, 43, e.x, e.y + 1, 1, flip);
+      }
+    }
+  }
+
+  private drawBoss(ctx: CanvasRenderingContext2D): void {
+    const b = this.boss;
+    if (!b || !this.sprites.bossSheet) return;
+    if (b.defeated && b.defeatTimer > 0.7) return;
+    const row = b.defeated ? 1 : b.state === "attack" || b.state === "roar" ? 0 : b.state === "dash" ? 3 : 2;
+    const frames = b.defeated ? 4 : row === 0 ? 8 : row === 3 ? 4 : 9;
+    const col = b.defeated ? 16 + Math.min(3, Math.floor(b.defeatTimer * 6)) : Math.floor(b.animTime * 8) % frames;
+    const scale = b.kind === "overlord" ? 1.15 : 0.96;
+    const flip = b.facing === 1;
+    ctx.save();
+    if (b.hitFlash > 0) ctx.filter = "brightness(2.4)";
+    drawGridFrame(ctx, this.sprites.bossSheet, col, row, 96, 96, b.x, b.y + 4, scale, flip);
+    ctx.restore();
+  }
+
+  private drawPlayer(ctx: CanvasRenderingContext2D): void {
+    const p = this.player;
+    const blink = p.invulnTimer > 0 && Math.floor(p.invulnTimer * 18) % 2 === 0;
+    const flip = p.facing === -1;
+
+    if (this.hero === "hunter") {
+      // h1_complete_sheet (39x32 cells, 17x16 grid)
+      let row = 5;
+      let frames = 17;
+      let fps = 8;
+      if (p.dead) {
+        row = 2;
+        frames = 10;
+        fps = 8;
+      } else if (p.hurtTimer > 0) {
+        row = 4;
+        frames = 4;
+        fps = 10;
+      } else if (!p.grounded) {
+        row = 6;
+        frames = 4;
+        fps = 8;
+      } else if (Math.abs(p.vx) > 10) {
+        row = p.attackTimer > 0 ? 14 : 15;
+        frames = 8;
+        fps = 12;
+      } else if (p.attackTimer > 0) {
+        row = 3;
+        frames = 4;
+        fps = 14;
+      }
+      const col = p.dead
+        ? Math.min(frames - 1, Math.floor(p.deadTimer * fps))
+        : Math.floor(p.animTime * fps) % frames;
+      drawGridFrame(
+        ctx,
+        this.sprites.hunterSheet,
+        col,
+        row,
+        39,
+        32,
+        p.x,
+        p.y + 1,
+        1.25,
+        flip,
+        blink ? 0.55 : 1
+      );
+      return;
+    }
+
+    // Knight (2D_SL_Knight_v1.0 — 128x64 cells)
+    let img = this.sprites.knightIdle;
+    let cols = 2;
+    let totalFrames = 8;
+    let frame = Math.floor(p.animTime * 9) % totalFrames;
+
+    if (p.dead) {
+      img = this.sprites.knightDeath;
+      cols = 2;
+      totalFrames = 4;
+      frame = Math.min(totalFrames - 1, Math.floor(p.deadTimer * 8));
+    } else if (p.hurtTimer > 0) {
+      img = this.sprites.knightHurt;
+      cols = 2;
+      totalFrames = 4;
+      frame = Math.floor(p.animTime * 14) % totalFrames;
+    } else if (p.prayTimer > 0) {
+      img = this.sprites.knightPray;
+      cols = 4;
+      totalFrames = 12;
+      frame = Math.floor((0.65 - p.prayTimer) * 16) % totalFrames;
+    } else if (p.dashTimer > 0) {
+      img = this.sprites.knightRoll;
+      cols = 2;
+      totalFrames = 4;
+      frame = Math.floor((0.22 - p.dashTimer) * 18) % totalFrames;
+    } else if (p.attackTimer > 0 && !p.grounded) {
+      img = this.sprites.knightAirAttack;
+      cols = 2;
+      totalFrames = 8;
+      frame = Math.min(7, Math.floor(((p.attackDuration - p.attackTimer) / p.attackDuration) * 8));
+    } else if (p.attackTimer > 0) {
+      img = this.sprites.knightAttacks;
+      cols = 8;
+      const startFrame = p.comboStep === 0 ? 0 : p.comboStep === 1 ? 10 : 15;
+      const count = p.comboStep === 2 ? 5 : 6;
+      frame = startFrame + Math.min(count - 1, Math.floor(((p.attackDuration - p.attackTimer) / p.attackDuration) * count));
+    } else if (!p.grounded) {
+      img = this.sprites.knightJump;
+      cols = 2;
+      totalFrames = 8;
+      frame = p.vy < 0 ? 1 + (Math.floor(p.animTime * 8) % 2) : 5 + (Math.floor(p.animTime * 8) % 2);
+    } else if (Math.abs(p.vx) > 10) {
+      img = this.sprites.knightRun;
+      cols = 2;
+      totalFrames = 8;
+      frame = Math.floor(p.animTime * 12) % totalFrames;
+    }
+
+    const col = frame % cols;
+    const row = Math.floor(frame / cols);
+    drawGridFrame(ctx, img, col, row, 128, 64, p.x, p.y + 4, 0.92, flip, blink ? 0.55 : 1);
+  }
+
+  private drawProjectiles(ctx: CanvasRenderingContext2D): void {
+    for (const pr of this.projectiles) {
+      const flip = pr.vx < 0;
+      if (pr.kind === "common") {
+        drawStripFrameCenter(ctx, this.sprites.commonProj, (this.worldTime * 14) % 8, 8, pr.x, pr.y, 0.85, flip);
+      } else if (pr.kind === "blue") {
+        drawStripFrameCenter(ctx, this.sprites.blueProj, (this.worldTime * 14) % 5, 5, pr.x, pr.y, 1.05, flip);
+      } else if (pr.kind === "boss") {
+        drawStripFrameCenter(ctx, this.sprites.bossProj, (this.worldTime * 12) % 5, 5, pr.x, pr.y, 1.0, flip);
+      } else {
+        drawStripFrameCenter(ctx, this.sprites.grenadeProj, (this.worldTime * 14) % 6, 6, pr.x, pr.y, 0.8, flip);
+      }
+    }
+  }
+
+  private drawVfx(ctx: CanvasRenderingContext2D): void {
+    for (const v of this.vfx) {
+      const t = v.life / v.maxLife;
+      let img: HTMLImageElement | undefined;
+      let frames = 6;
+      if (v.kind === "hit") {
+        img = this.sprites.hitFx;
+        frames = 6;
+      } else if (v.kind === "explosion") {
+        img = this.sprites.explosion;
+        frames = 8;
+      } else if (v.kind === "rose") {
+        img = this.sprites.roseExplosion;
+        frames = 10;
+      } else if (v.kind === "sparks") {
+        img = this.sprites.blueSparks;
+        frames = 15;
+      } else if (v.kind === "item") {
+        img = this.sprites.itemFeedback;
+        frames = 10;
+      } else if (v.kind === "imp_common") {
+        img = this.sprites.impactCommon;
+        frames = 5;
+      } else if (v.kind === "imp_blue") {
+        img = this.sprites.impactBlue;
+        frames = 5;
+      } else if (v.kind === "imp_boss") {
+        img = this.sprites.impactBoss;
+        frames = 5;
+      } else if (v.kind === "dust_run") {
+        img = this.sprites.dustRun;
+        frames = 5;
+      } else if (v.kind === "dust_jump") {
+        img = this.sprites.dustJump;
+        frames = 7;
+      } else {
+        img = this.sprites.dustFall;
+        frames = 8;
+      }
+      drawStripFrameCenter(ctx, img, t * frames, frames, v.x, v.y, v.scale, v.flipX);
+    }
+  }
+
+  private drawDebris(ctx: CanvasRenderingContext2D): void {
+    for (const d of this.debris) {
+      const img = d.spriteKey ? this.sprites[d.spriteKey] : undefined;
+      if (img) {
+        ctx.drawImage(img, Math.round(d.x - 5), Math.round(d.y - 5), 10, 10);
+      } else {
+        ctx.fillStyle = d.color;
+        ctx.fillRect(Math.round(d.x), Math.round(d.y), d.size, d.size);
+      }
+    }
+  }
+
+  private drawFloats(ctx: CanvasRenderingContext2D): void {
+    ctx.save();
+    ctx.font = 'bold 8px "Press Start 2P", monospace';
+    ctx.textAlign = "center";
+    for (const f of this.floats) {
+      ctx.globalAlpha = Math.max(0, Math.min(1, f.life * 1.6));
+      ctx.fillStyle = "#120718";
+      ctx.fillText(f.text, Math.round(f.x) + 1, Math.round(f.y) + 1);
+      ctx.fillStyle = f.color;
+      ctx.fillText(f.text, Math.round(f.x), Math.round(f.y));
+    }
+    ctx.restore();
+  }
+}
