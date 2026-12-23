@@ -109,3 +109,114 @@ export function create(engine, card) {
               engine.score(10); engine.sfx("hit"); addSparks(cx, cy, 7, 5);
             } else {
               br.alive = false; b.vy = -b.vy;
+              const pts = br.maxHp === 2 ? 25 : Math.min(30, combo * 10);
+              engine.score(pts); engine.sfx("coin");
+              addSparks(cx, cy, br.col, 7); addPopup("+" + pts, cx, br.y, br.maxHp === 2 ? 7 : P.accent2);
+            }
+            if (!br.alive) {
+              if (br.maxHp === 2 || engine.rng() < 0.42) {
+                crystals.push({ x: cx - 7, y: br.y + 3, vy: 58, collected: false });
+              } else if (engine.rng() < 0.3) {
+                drops.push({ x: cx - 8, y: br.y + 4, vy: 68, kind: engine.rng() < 0.5 ? "multi" : "wide" });
+              }
+            }
+            break;
+          }
+        }
+      }
+
+      if (bricks.every((br) => !br.alive)) {
+        stage++; engine.score(100); engine.sfx("win");
+        addPopup("STAGE " + stage, 160, 100, P.accent2); buildBricks();
+        for (const b of balls) { if (b.y < 108) { b.y = 108; b.vy = Math.abs(b.vy); } }
+      }
+
+      for (const d of drops) d.y += d.vy * dt;
+      drops = drops.filter((d) => {
+        if (d.y + 12 >= py && d.y <= py + 8 && d.x + 16 >= px && d.x <= px + pw) {
+          engine.score(25); engine.sfx("powerup");
+          if (d.kind === "multi" && balls.length < 3) {
+            const src = balls[0] || { x: px + pw / 2, y: py - 8 };
+            balls.push({ x: src.x, y: src.y, vx: -95, vy: -140, stuck: false, pierce: 0 });
+            addPopup("MULTI!", px + pw / 2, py - 14, P.accent2);
+          } else {
+            wideTimer = 8.0; addPopup("WIDE!", px + pw / 2, py - 14, P.accent1);
+          }
+          return false;
+        }
+        return d.y < 204;
+      });
+      for (const cr of crystals) cr.y += cr.vy * dt;
+      crystals = crystals.filter((cr) => {
+        if (!cr.collected && cr.y + 14 >= py && cr.y <= py + 8 && cr.x + 16 >= px && cr.x <= px + pw) {
+          cr.collected = true; engine.collect(1); engine.score(30); engine.sfx("gem");
+          addSparks(cr.x + 8, py, [14, 7, 12], 10); addPopup("+1 CRYS", px + pw / 2, py - 14, 14);
+          return false;
+        }
+        return !cr.collected && cr.y < 204;
+      });
+
+      balls = balls.filter((b) => b.y < 198);
+      if (balls.length === 0) {
+        lives--; combo = 0; engine.lives(lives); engine.sfx("hit"); engine.shake(8, 2);
+        if (lives <= 0) {
+          engine.gameOver(heroName + " OUT OF BALLS");
+        } else {
+          launchWait = 2.0;
+          balls = [{ x: px + pw / 2, y: py - 5, vx: 88, vy: -145, stuck: true, pierce: 0 }];
+        }
+      }
+
+      for (const s of sparks) { s.x += s.vx * dt; s.y += s.vy * dt; s.life -= dt; }
+      sparks = sparks.filter((s) => s.life > 0);
+      for (const p of popups) { p.y -= 18 * dt; p.life -= dt; }
+      popups = popups.filter((p) => p.life > 0);
+    },
+
+    draw(g) {
+      g.dither(0, 0, 320, 100, 18, P.bg, 1);
+      g.dither(0, 100, 320, 100, P.bg, 17, 1);
+      g.rectb(10, 20, 300, 178, P.fg);
+
+      for (const br of bricks) {
+        if (!br.alive) continue;
+        const fill = br.flash > 0 ? 7 : br.col;
+        g.rect(br.x, br.y, br.w, br.h, 16);
+        g.rect(br.x + 1, br.y + 1, br.w - 2, br.h - 2, fill);
+        g.rect(br.x + 2, br.y + 1, br.w - 4, 2, 7);
+        if (br.maxHp === 2) {
+          g.pset(br.x + 3, br.y + 4, 16); g.pset(br.x + br.w - 4, br.y + 4, 16);
+          if (br.hp === 1) {
+            g.line(br.x + 9, br.y + 1, br.x + 15, br.y + 7, 16);
+            g.line(br.x + 15, br.y + 7, br.x + 21, br.y + 2, 7);
+          }
+        }
+      }
+
+      for (const d of drops) g.spr(d.kind === "multi" ? dropMSpr : dropWSpr, d.x, d.y, { scale: 2 });
+      for (const cr of crystals) g.spr(((engine.frame >> 3) & 1) ? crys1 : crys2, cr.x, cr.y, { scale: 2 });
+
+      const pw = wideTimer > 0 ? 64 : 46;
+      g.rect(px, py, pw, 7, 16);
+      g.rect(px + 1, py + 1, pw - 2, 5, P.accent1);
+      g.rect(px + 2, py + 1, pw - 4, 2, 7);
+      g.spr((engine.frame >> 4) & 1 ? hero2 : hero1, px + pw / 2 - 11, py - 15, { scale: 2 });
+
+      for (const b of balls) {
+        if (!b.stuck) {
+          for (let i = 3; i >= 1; i--) {
+            const tx = b.x - b.vx * 0.014 * i, ty = b.y - b.vy * 0.014 * i;
+            g.circ(tx, ty, 4 - i, i === 1 ? 7 : i === 2 ? P.accent1 : P.fg);
+          }
+        }
+        g.circ(b.x, b.y, 4, 16);
+        g.circ(b.x, b.y, 3, b.pierce > 0 ? 7 : P.accent2);
+        g.pset(b.x - 1, b.y - 1, 7);
+      }
+
+      for (const s of sparks) g.rect(s.x, s.y, 2, 2, s.col);
+      for (const p of popups) g.text(p.txt, p.x, p.y, p.col, { align: "center" });
+      engine.hud(g);
+    },
+  };
+}
