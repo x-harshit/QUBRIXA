@@ -799,3 +799,404 @@ export const StoryMode: React.FC<StoryModeProps> = ({
                     src={STORY_ASSET_URLS.healthBarHud}
                     alt="HP"
                     className="px-img story-hud-frame"
+                    width={140}
+                    height={42}
+                  />
+                  <div className="story-meter-track hp-track">
+                    <div
+                      className="story-meter-fill hp-fill"
+                      style={{ width: `${hpPct}%` }}
+                    />
+                  </div>
+                  <span className="story-meter-text">
+                    {hud.hp}/{hud.maxHp}
+                  </span>
+                </div>
+
+                <div className="story-meter-wrap mana-wrap">
+                  <img
+                    src={STORY_ASSET_URLS.manaBarHud}
+                    alt="MP"
+                    className="px-img story-hud-frame-sm"
+                    width={126}
+                    height={40}
+                  />
+                  <div className="story-meter-track mana-track">
+                    <div
+                      className="story-meter-fill mana-fill"
+                      style={{ width: `${manaPct}%` }}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="story-hud-right">
+                <div className="story-hud-pill">
+                  <span>CH {hud.chapterId}</span>
+                  <span>·</span>
+                  <span>{hud.elapsedSec.toFixed(1)}s</span>
+                  <span>·</span>
+                  <span>KO {hud.kills}</span>
+                  {hud.checkpointReached && (
+                    <>
+                      <span>·</span>
+                      <span className="cp-lit">CP</span>
+                    </>
+                  )}
+                </div>
+                <div className="story-weapon-box">
+                  <img
+                    src={STORY_ASSET_URLS.selectorHud}
+                    alt=""
+                    className="px-img"
+                    width={70}
+                    height={46}
+                  />
+                  <img
+                    src={
+                      hud.weaponMode === "blue"
+                        ? STORY_ASSET_URLS.blueIcon
+                        : STORY_ASSET_URLS.commonIcon
+                    }
+                    alt=""
+                    className="px-img story-weapon-icon"
+                    width={24}
+                    height={24}
+                  />
+                </div>
+                <button
+                  type="button"
+                  className="px-slot"
+                  aria-label="pause story"
+                  onClick={() => setPaused((p) => !p)}
+                >
+                  II
+                </button>
+              </div>
+            </div>
+
+            {/* Banner Announcement */}
+            {hud.statusBanner && (
+              <div className="story-banner" aria-live="polite">
+                {hud.statusBanner}
+              </div>
+            )}
+
+            {/* Boss Health Bar */}
+            {hud.bossName && (
+              <div className="story-boss-hud">
+                <div className="story-boss-name">
+                  {hud.bossName} {hud.bossPhase === 2 ? "· PHASE 2" : ""}
+                </div>
+                <div className="story-boss-bar">
+                  <img
+                    src={STORY_ASSET_URLS.bossBarEmpty}
+                    alt=""
+                    className="px-img story-boss-empty"
+                  />
+                  <div className="story-boss-fill-wrap">
+                    <img
+                      src={STORY_ASSET_URLS.bossBarFull}
+                      alt=""
+                      className="px-img story-boss-full"
+                      style={{ clipPath: `inset(0 ${100 - bossPct}% 0 0)` }}
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Compact Keyboard + Mouse Control Strip */}
+            {!hud.bossName && !paused && !hud.playerDead && (
+              <div className="story-key-hint" aria-hidden="true">
+                A/D Move &middot; Space Jump &middot; LMB/F Attack &middot; RMB/E Special &middot; Shift Dash
+              </div>
+            )}
+
+            {/* Death / Respawn Overlay */}
+            {hud.playerDead && (
+              <div className="story-overlay">
+                <div className="px-panel story-overlay-card">
+                  <div className="story-card-title">FALLEN IN BATTLE</div>
+                  <p className="story-muted">
+                    {hud.checkpointReached
+                      ? "Your checkpoint shrine burns bright — rise and try again."
+                      : "Return to the start of the chapter and reclaim the seal."}
+                  </p>
+                  <div className="story-overlay-actions">
+                    <button
+                      type="button"
+                      className="px-btn"
+                      onClick={() => engineRef.current?.respawnAtCheckpoint()}
+                    >
+                      RESPAWN &rsaquo;
+                    </button>
+                    <button
+                      type="button"
+                      className="px-slot-wide"
+                      onClick={() => setScreen("hub")}
+                    >
+                      CHAPTERS
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Pause Overlay */}
+            {paused && !hud.playerDead && (
+              <div className="story-overlay">
+                <div className="px-panel story-overlay-card">
+                  <div className="story-card-title">PAUSED · CH {hud.chapterId}</div>
+                  <div className="story-muted">
+                    {save.hero.toUpperCase()} &middot; HP {hud.hp}/{hud.maxHp} &middot; ATK +{hud.attackBonus}
+                  </div>
+                  <div className="story-controls-hint">
+                    A/D Move &middot; Space/W Jump &middot; Left Click / F Attack &middot; Right Click / E Special &middot; Shift Dash
+                  </div>
+                  <div className="story-overlay-actions">
+                    <button
+                      type="button"
+                      className="px-btn"
+                      onClick={() => setPaused(false)}
+                    >
+                      RESUME
+                    </button>
+                    <button
+                      type="button"
+                      className="px-slot-wide"
+                      onClick={() => {
+                        setPaused(false);
+                        launchChapter(hud.chapterId, false);
+                      }}
+                    >
+                      RESTART
+                    </button>
+                    <button
+                      type="button"
+                      className="px-slot-wide"
+                      onClick={() => {
+                        setPaused(false);
+                        setScreen("hub");
+                      }}
+                    >
+                      CHAPTERS
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Mobile / Touch Controls */}
+            <div className="story-touch">
+              <div className="story-touch-left">
+                {(
+                  [
+                    { field: "left", label: "move left", sym: "\u25C0" },
+                    { field: "right", label: "move right", sym: "\u25B6" },
+                  ] as const
+                ).map((btn) => (
+                  <button
+                    key={btn.field}
+                    type="button"
+                    className="px-slot"
+                    aria-label={btn.label}
+                    onContextMenu={(e) => e.preventDefault()}
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      e.currentTarget.setPointerCapture?.(e.pointerId);
+                      setTouch(btn.field, true);
+                    }}
+                    onPointerUp={() => setTouch(btn.field, false)}
+                    onPointerCancel={() => setTouch(btn.field, false)}
+                    onLostPointerCapture={() => setTouch(btn.field, false)}
+                  >
+                    {btn.sym}
+                  </button>
+                ))}
+              </div>
+              <div className="story-touch-right">
+                {(
+                  [
+                    { field: "dash", label: "dash", sym: "DS" },
+                    { field: "special", label: "special", sym: "SP" },
+                    { field: "attack", label: "attack", sym: "A" },
+                    { field: "jump", label: "jump", sym: "\u25B2" },
+                  ] as const
+                ).map((btn) => (
+                  <button
+                    key={btn.field}
+                    type="button"
+                    className="px-slot"
+                    aria-label={btn.label}
+                    onContextMenu={(e) => e.preventDefault()}
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      e.currentTarget.setPointerCapture?.(e.pointerId);
+                      setTouch(btn.field, true);
+                    }}
+                    onPointerUp={() => setTouch(btn.field, false)}
+                    onPointerCancel={() => setTouch(btn.field, false)}
+                    onLostPointerCapture={() => setTouch(btn.field, false)}
+                  >
+                    {btn.sym}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* CHAPTER CLEAR SCREEN */}
+        {screen === "clear" && clearStats && (() => {
+          const clearChapter =
+            STORY_CHAPTERS.find((c) => c.id === clearStats.chapterId) ||
+            activeChapter;
+          return (
+            <div
+              className="story-cutscene story-clear-screen"
+              style={{ position: "relative", justifyContent: "center", alignItems: "center" }}
+            >
+              <div
+                className="story-cutscene-bg"
+                aria-hidden="true"
+                style={{ position: "absolute", inset: 0, zIndex: 0 }}
+              >
+                <img src={STORY_ASSET_URLS.bg1} alt="" className="story-bg-layer" />
+                <img src={STORY_ASSET_URLS.bg2} alt="" className="story-bg-layer" />
+                <img src={STORY_ASSET_URLS.bg3} alt="" className="story-bg-layer story-bg-low" />
+                <img src={STORY_ASSET_URLS.bg4} alt="" className="story-bg-layer story-bg-low" />
+                <div
+                  style={{
+                    position: "absolute",
+                    inset: 0,
+                    background: "rgba(12, 5, 16, 0.56)",
+                  }}
+                />
+              </div>
+              <div
+                className="px-panel story-overlay-card"
+                style={{ position: "relative", zIndex: 25 }}
+              >
+                <img
+                  src={clearChapter.relicIcon}
+                  alt={clearChapter.relicName}
+                  className="px-img"
+                  width={48}
+                  height={48}
+                />
+                <div className="story-card-title">
+                  CHAPTER {clearStats.chapterId} CLEARED!
+                </div>
+                <p className="story-dlg-text">{clearChapter.clearLine}</p>
+                <div className="story-stats-row">
+                  <span>SEAL: {clearChapter.relicName.toUpperCase()}</span>
+                  <span>TIME: {clearStats.elapsedSec.toFixed(1)}s</span>
+                  <span>DEFEATED: {clearStats.kills}</span>
+                </div>
+                <div className="story-overlay-actions">
+                  {clearStats.chapterId < 6 && (
+                    <button
+                      type="button"
+                      className="px-btn"
+                      onClick={() => launchChapter(clearStats.chapterId + 1, false)}
+                    >
+                      NEXT CHAPTER &rsaquo;
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="px-slot-wide"
+                    onClick={() => setScreen("hub")}
+                  >
+                    CHAPTERS
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* FINAL ENDING & CREDITS */}
+        {screen === "ending" && (
+          <div className="story-cutscene">
+            <div className="story-cutscene-bg" aria-hidden="true">
+              <img src={STORY_ASSET_URLS.bg1} alt="" className="story-bg-layer" />
+              <img src={STORY_ASSET_URLS.bg2} alt="" className="story-bg-layer" />
+              <img src={STORY_ASSET_URLS.bg5} alt="" className="story-bg-layer" />
+            </div>
+
+            <div className="story-ending-relics">
+              {STORY_CHAPTERS.map((ch) => (
+                <img
+                  key={ch.id}
+                  src={ch.relicIcon}
+                  alt={ch.relicName}
+                  className="px-img"
+                  width={36}
+                  height={36}
+                />
+              ))}
+            </div>
+
+            <div className="px-dialogue-box story-dialogue">
+              <div className="px-dialogue-tab">
+                {STORY_EPILOGUE[epilogueIdx].speaker}
+              </div>
+              <div className="px-dialogue-body">
+                <p className="story-dlg-text">
+                  {STORY_EPILOGUE[epilogueIdx].text}
+                </p>
+              </div>
+            </div>
+
+            <div className="story-stats-row story-ending-stats">
+              <span>SEALS: {save.relics.length}/6</span>
+              <span>TOTAL KO: {save.totalKills}</span>
+              <span>HERO: {save.hero.toUpperCase()}</span>
+            </div>
+
+            <div className="story-cutscene-actions">
+              {epilogueIdx + 1 < STORY_EPILOGUE.length ? (
+                <button
+                  type="button"
+                  className="px-btn"
+                  onClick={() => {
+                    humController.playChime("select");
+                    setEpilogueIdx((i) => i + 1);
+                  }}
+                >
+                  CONTINUE &rsaquo;
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="px-btn"
+                    onClick={() => setScreen("hub")}
+                  >
+                    REPLAY CHAPTERS
+                  </button>
+                  <button
+                    type="button"
+                    className="px-slot-wide"
+                    onClick={onSwitchToArcade}
+                  >
+                    ARCADE MODE
+                  </button>
+                  <button
+                    type="button"
+                    className="px-slot-wide"
+                    onClick={onBackToMainMenu}
+                  >
+                    MAIN MENU
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
