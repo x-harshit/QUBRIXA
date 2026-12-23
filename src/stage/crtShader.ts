@@ -108,3 +108,114 @@ export function makeCRTMaterial(
   tex.minFilter = THREE.NearestFilter;
 
   const uTexObj = { value: tex };
+  const mat = new THREE.ShaderMaterial({
+    fog: false,
+    uniforms: {
+      uTex: uTexObj,
+      map: uTexObj,
+      uTime: { value: 0.0 },
+      uCurve: { value: opts.curve ?? 0.09 },
+      uCornerMask: { value: opts.cornerMask ?? 0.03 },
+      uScanCount: { value: opts.scanCount ?? 100.0 },
+      uScanIntensity: { value: opts.scanIntensity ?? 0.28 },
+      uRes: { value: new THREE.Vector2(opts.width ?? 160, opts.height ?? 100) },
+      uPower: { value: 1.0 },
+      uBrightness: { value: 1.08 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D uTex;
+      uniform float uTime;
+      uniform float uCurve;
+      uniform float uCornerMask;
+      uniform float uScanCount;
+      uniform float uScanIntensity;
+      uniform vec2 uRes;
+      uniform float uPower;
+      uniform float uBrightness;
+      varying vec2 vUv;
+
+      vec2 barrelCurve(vec2 uv, float amt) {
+        vec2 c = uv * 2.0 - 1.0;
+        float k = amt <= 0.25 ? (amt / 0.09) : amt;
+        vec2 o = abs(c.yx) / vec2(10.0, 9.0);
+        c += c * (o * o) * k;
+        return c * 0.5 + 0.5;
+      }
+
+      void main() {
+        vec2 uv = barrelCurve(vUv, uCurve);
+        vec3 bezelCol = vec3(0.003, 0.002, 0.006);
+
+        // Smooth bezel boundary mask to prevent jagged edge streaks on curved CRT borders
+        float boundPad = 0.006;
+        vec2 inBounds2 = smoothstep(0.0, boundPad, uv) * smoothstep(1.0, 1.0 - boundPad, uv);
+        float inBounds = inBounds2.x * inBounds2.y;
+        if (inBounds <= 0.0001) {
+          gl_FragColor = vec4(bezelCol, 1.0);
+          #include <colorspace_fragment>
+          return;
+        }
+
+        // Power-down collapse: 1.0 -> 0.35 collapses vertically to a horizontal line;
+        // 0.35 -> 0.0 collapses the horizontal line to a glowing center dot.
+        if (uPower < 0.999) {
+          float vPhase = clamp((uPower - 0.32) / 0.68, 0.0, 1.0);
+          float hPhase = clamp(uPower / 0.32, 0.0, 1.0);
+          float dy = abs(uv.y - 0.5);
+          float dx = abs(uv.x - 0.5);
+          float halfH = mix(0.012, 0.5, vPhase * vPhase);
+          float halfW = mix(0.018, 0.5, smoothstep(0.0, 1.0, hPhase));
+
+          if (dy > halfH || dx > halfW || uPower <= 0.005) {
+            // Subtle center dot afterglow right at collapse
+            float dotDist = length((uv - 0.5) * vec2(1.6, 1.0));
+            float dotGlow = smoothstep(0.05, 0.0, dotDist) * smoothstep(0.0, 0.25, uPower);
+            vec3 offRgb = bezelCol + vec3(1.0, 0.95, 0.91) * dotGlow;
+            gl_FragColor = vec4(offRgb, 1.0);
+            #include <colorspace_fragment>
+            return;
+          }
+
+          uv.y = (uv.y - 0.5) / max(0.024, halfH * 2.0) + 0.5;
+          uv.x = (uv.x - 0.5) / max(0.036, halfW * 2.0) + 0.5;
+        }
+
+        vec3 col = texture2D(uTex, clamp(uv, 0.0, 1.0)).rgb;
+
+        // Subtle horizontal scanlines
+        float scanRows = uScanCount > 1.0 ? uScanCount : uRes.y;
+        float fy = fract(uv.y * scanRows);
+        float scanWave = smoothstep(0.0, 0.35, fy) * smoothstep(1.0, 0.65, fy);
+        float scan = mix(1.0 - uScanIntensity, 1.0, scanWave);
+
+        // 3% soft edge falloff + center glow (+14%)
+        vec2 edge = smoothstep(0.0, uCornerMask, uv) * smoothstep(1.0, 1.0 - uCornerMask, uv);
+        float cornerMask = edge.x * edge.y * inBounds;
+        vec2 d = uv - 0.5;
+        float centerGlow = 1.0 + 0.14 * exp(-dot(d, d) * 7.0);
+
+        // Boost phosphor line brightness when collapsing during power-down/up
+        float collapseBoost = uPower < 0.999 ? (1.0 + (1.0 - uPower) * 1.6) : 1.0;
+
+        vec3 finalRgb = col * scan * cornerMask * centerGlow * uBrightness * collapseBoost
+          + vec3(0.004, 0.003, 0.008);
+
+        if (uPower < 0.45) {
+          finalRgb = mix(finalRgb, vec3(1.0, 0.95, 0.91), (0.45 - uPower) * 1.8);
+        }
+
+        gl_FragColor = vec4(mix(bezelCol, finalRgb, inBounds), 1.0);
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+
+  return mat;
+}
