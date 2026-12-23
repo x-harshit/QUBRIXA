@@ -882,3 +882,446 @@ export function composeProceduralSkin(opts: {
   const ctx = canvas.getContext("2d")!;
   ctx.drawImage(baseImage, 0, 0, 1024, 1024);
   ctx.save();
+  ctx.globalCompositeOperation = "multiply";
+  ctx.fillStyle = isStep4 ? vibeDef.palette.bg : "#422136";
+  ctx.fillRect(0, 0, 1024, 1024);
+  drawCenterCropped(ctx, sdLow, 0, 180, 420, 800);
+  drawCenterCropped(ctx, sdLow, 604, 180, 420, 800);
+  drawCenterCropped(ctx, mqLow, 120, 20, 784, 140);
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  tex.userData = {
+    regions: {
+      marquee,
+      side,
+      attract: makeCanvas(320, 200),
+      marqueeLow: mqLow,
+      sideLow: sdLow,
+      trim: isStep4 ? vibeDef.trim : "#754665",
+      body: isStep4 ? vibeDef.body : "#422136",
+      buttons: isStep4
+        ? [vibeDef.palette.accent1, vibeDef.palette.accent2, vibeDef.palette.fg, vibeDef.trim, "#29ADFF", "#FF77A8"]
+        : ["#C2C3C7", "#C2C3C7", "#C2C3C7", "#C2C3C7", "#C2C3C7", "#C2C3C7"],
+    },
+    marquee,
+    side,
+    trim: isStep4 ? vibeDef.trim : "#754665",
+    body: isStep4 ? vibeDef.body : "#422136",
+    genre,
+  };
+  return tex;
+}
+
+/**
+ * UV test card for M1 verification (a): arrow + "TOP-LEFT" corner marker on screen, marquee, and side panels.
+ */
+export function composeUvTestCard(): {
+  marquee: HTMLCanvasElement;
+  side: HTMLCanvasElement;
+  screen: HTMLCanvasElement;
+} {
+  const drawTestPattern = (w: number, h: number, label: string) => {
+    const c = makeCanvas(w, h);
+    const ctx = c.getContext("2d")!;
+    ctx.fillStyle = "#1D2B53";
+    ctx.fillRect(0, 0, w, h);
+    // Border
+    ctx.strokeStyle = "#FFEC27";
+    ctx.lineWidth = 4;
+    ctx.strokeRect(2, 2, w - 4, h - 4);
+    // Top-left marker (inset slightly on SIDE so the cabinet bezel curve doesn't clip the left letters)
+    const tx = label === "SIDE" ? 18 : 6;
+    const ty = label === "SIDE" ? 18 : 6;
+    ctx.fillStyle = "#FF004D";
+    ctx.fillRect(tx - 2, ty - 2, Math.min(68, w - tx - 4), 16);
+    drawPixelText(ctx, "TOP-LEFT", tx, ty + 2, {
+      size: label === "SIDE" ? 6 : 8,
+      color: "#FFF1E8",
+      outline: "#000000",
+    });
+    // Upright arrow in center
+    const cx = Math.floor(w / 2);
+    const cy = Math.floor(h / 2);
+    ctx.fillStyle = "#00E436";
+    ctx.fillRect(cx - 3, cy - 10, 6, 20);
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 16);
+    ctx.lineTo(cx - 10, cy - 4);
+    ctx.lineTo(cx + 10, cy - 4);
+    ctx.closePath();
+    ctx.fill();
+    drawPixelText(ctx, label, cx, cy + 12, {
+      size: 8,
+      align: "center",
+      color: "#FFEC27",
+      outline: "#000000",
+    });
+    return c;
+  };
+
+  return {
+    marquee: upscaleNearest(drawTestPattern(288, 40, "MARQUEE"), 7),
+    side: upscaleNearest(drawTestPattern(100, 202, "SIDE"), 10),
+    screen: drawTestPattern(320, 200, "SCREEN"),
+  };
+}
+
+/**
+ * Named 32-color PICO-8 palette.
+ */
+export const C = {
+  black: "#000000",
+  navy: "#1D2B53",
+  plum: "#7E2553",
+  green: "#008751",
+  brown: "#AB5236",
+  dgray: "#5F574F",
+  lgray: "#C2C3C7",
+  cream: "#FFF1E8",
+  red: "#FF004D",
+  orange: "#FFA300",
+  yellow: "#FFEC27",
+  lime: "#00E436",
+  blue: "#29ADFF",
+  lav: "#83769C",
+  pink: "#FF77A8",
+  peach: "#FFCCAA",
+  dbrown: "#291814",
+  dnavy: "#111D35",
+  dplum: "#422136",
+  teal: "#125359",
+  rust: "#742F29",
+  mauve: "#49333B",
+  tan: "#A28879",
+  lyellow: "#F3EF7D",
+  crimson: "#BE1250",
+  dorange: "#FF6C24",
+  ylime: "#A8E72E",
+  mgreen: "#00B543",
+  dblue: "#065AB5",
+  dmauve: "#754665",
+  salmon: "#FF6E59",
+  lpeach: "#FF9D81",
+} as const;
+
+export interface MockMarqueeOpts {
+  title: string;
+  bg: string[];
+  color?: string;
+  grad?: [string, string];
+  outline?: string;
+  shadow?: string;
+  hero?: HTMLCanvasElement | null;
+  deco?: string;
+}
+
+export interface MockSideOpts {
+  bg: string[];
+  sun?: [number, number, number, number?];
+  sunCols?: [string, string];
+  hills?: Array<[number, number, string, string | null, number]>;
+  hero?: HTMLCanvasElement | null;
+  heroScale?: number;
+  title?: [string, string?];
+  sub?: string;
+  stripes?: string[];
+  deco?: string;
+}
+
+/**
+ * Generates the 288x40 marquee artwork.
+ */
+export function marqueeArt(opts: MockMarqueeOpts): HTMLCanvasElement {
+  const { title, bg, color, grad, outline, shadow, hero, deco } = opts;
+  const c = makeCanvas(288, 40);
+  const x = c.getContext("2d")!;
+  ditherVerticalGradient(x, 0, 0, 288, 40, bg);
+  x.fillStyle = deco || C.cream;
+  for (let i = 0; i < 30; i++) {
+    x.fillRect((i * 97) % 288, (i * 23) % 22, 1, 1);
+  }
+  x.fillStyle = C.dbrown;
+  x.fillRect(0, 0, 288, 2);
+  x.fillRect(0, 38, 288, 2);
+  if (shadow) {
+    x.fillStyle = shadow;
+    x.fillRect(0, 34, 288, 2);
+  }
+  const size = title.length > 13 ? 11 : title.length > 10 ? 13 : 15;
+  const ty = Math.round((40 - size) / 2) + 1;
+  drawPixelText(x, title, 144, ty, {
+    size,
+    align: "center",
+    grad,
+    color,
+    outline,
+    shadow: outline,
+    shadowD: 2,
+  });
+  if (hero) {
+    const s = hero;
+    const sc = 2;
+    const w = s.width * sc;
+    const h = s.height * sc;
+    x.imageSmoothingEnabled = false;
+    x.drawImage(s, 10, 38 - h - 2, w, h);
+    x.save();
+    x.translate(278, 0);
+    x.scale(-1, 1);
+    x.drawImage(s, 0, 38 - h - 2, w, h);
+    x.restore();
+  }
+  return c;
+}
+
+/**
+ * Generates the 100x202 cabinet side panel artwork.
+ */
+export function sideArt(opts: MockSideOpts): HTMLCanvasElement {
+  const { bg, sun, sunCols, hills, hero, heroScale = 4, title, sub, stripes, deco } = opts;
+  const W = 100;
+  const H = 202;
+  const c = makeCanvas(W, H);
+  const x = c.getContext("2d")!;
+  x.imageSmoothingEnabled = false;
+  ditherVerticalGradient(x, 0, 0, W, H, bg);
+  x.fillStyle = deco || C.cream;
+  for (let i = 0; i < 40; i++) {
+    x.fillRect((i * 37) % W, (i * 53) % 110, 1, 1);
+  }
+  if (sun && sunCols) {
+    ditherDisc(x, sun[0], sun[1], sun[2], sunCols[0], sunCols[1], sun[3] || 0);
+  }
+  if (hills) {
+    hills.forEach(([base, amp, col, top, seed]) => {
+      for (let i = 0; i < W; i++) {
+        const y = Math.round(
+          base +
+            Math.sin((i / W) * 6.28 * 1.5 + seed) * amp +
+            Math.sin((i / W) * 6.28 * 4 + seed) * amp * 0.3
+        );
+        x.fillStyle = col;
+        x.fillRect(i, y, 1, H - y);
+        if (top) {
+          x.fillStyle = top;
+          x.fillRect(i, y, 1, 1);
+        }
+      }
+    });
+  }
+  if (stripes) {
+    stripes.forEach((col, k) => {
+      x.fillStyle = col;
+      for (let i = 0; i < W; i++) {
+        x.fillRect(i, Math.round(176 - k * 7 - i * 0.35), 1, 4);
+      }
+    });
+  }
+  if (hero) {
+    const w = hero.width * heroScale;
+    const h = hero.height * heroScale;
+    x.drawImage(hero, Math.round((W - w) / 2) + 4, 100 - Math.round(h / 2), w, h);
+  }
+  if (title) {
+    drawPixelText(x, title[0], W / 2, 12, {
+      size: 8,
+      align: "center",
+      color: C.yellow,
+      outline: C.dbrown,
+      shadow: C.dbrown,
+      shadowD: 2,
+    });
+    if (title[1]) {
+      drawPixelText(x, title[1], W / 2, 24, {
+        size: 8,
+        align: "center",
+        color: C.yellow,
+        outline: C.dbrown,
+        shadow: C.dbrown,
+        shadowD: 2,
+      });
+    }
+  }
+  if (sub) {
+    // tiny 3x5 credit line at bottom of side panel
+    const upper = sub.toUpperCase();
+    const tw = upper.length * 4 - 1;
+    const sx = Math.round(W / 2 - tw / 2);
+    x.fillStyle = C.dbrown;
+    x.fillRect(sx, 193, tw, 5);
+    x.fillStyle = C.cream;
+    for (let idx = 0; idx < upper.length; idx++) {
+      if (upper[idx] !== " ") {
+        x.fillRect(sx + idx * 4, 192, 3, 5);
+      }
+    }
+  }
+  return c;
+}
+
+export function pendingMarquee(playerName = ""): HTMLCanvasElement {
+  const c = makeCanvas(288, 40);
+  const x = c.getContext("2d")!;
+  ditherVerticalGradient(x, 0, 0, 288, 40, [C.dnavy, C.dplum, C.dnavy]);
+  x.fillStyle = C.dbrown;
+  x.fillRect(0, 0, 288, 2);
+  x.fillRect(0, 38, 288, 2);
+  const clean = playerName.trim().toUpperCase();
+  const rawLabel = clean
+    ? clean === "QUBRIXA" || clean.endsWith("'S GAME")
+      ? clean
+      : `${clean}'S GAME`
+    : "QUBRIXA";
+  const label = rawLabel.slice(0, 19);
+  const size = label.length > 16 ? 9 : label.length > 13 ? 11 : label.length > 10 ? 13 : 15;
+  const ty = Math.round((40 - size) / 2) + 1;
+  drawPixelText(x, label, 144, ty, {
+    size,
+    align: "center",
+    color: C.peach,
+    outline: C.dbrown,
+    shadow: C.plum,
+    shadowD: 2,
+  });
+  return c;
+}
+
+export function blankSide(): HTMLCanvasElement {
+  const c = makeCanvas(100, 202);
+  const x = c.getContext("2d")!;
+  x.fillStyle = C.dplum;
+  x.fillRect(0, 0, 100, 202);
+  x.fillStyle = C.mauve;
+  for (let j = 0; j < 202; j += 2) {
+    for (let i = (j / 2) % 2; i < 100; i += 4) {
+      x.fillRect(i, j, 1, 1);
+    }
+  }
+  [C.dmauve, C.mauve].forEach((col, k) => {
+    x.fillStyle = col;
+    for (let i = 0; i < 100; i++) {
+      x.fillRect(i, Math.round(176 - k * 7 - i * 0.35), 1, 4);
+    }
+  });
+  drawPixelText(x, "?", 50, 80, {
+    size: 32,
+    align: "center",
+    color: C.dmauve,
+    shadow: C.dbrown,
+    shadowD: 3,
+  });
+  return c;
+}
+
+/**
+ * Left -> right marquee wipe with a 2px #FFF1E8 cream leading column
+ *
+ */
+export function wipeMarqueeStep(
+  dst: HTMLCanvasElement,
+  from: HTMLCanvasElement,
+  to: HTMLCanvasElement,
+  f: number
+): void {
+  const mx = dst.getContext("2d")!;
+  const W = dst.width;
+  const H = dst.height;
+  const scale = Math.max(1, Math.round(W / 288));
+  mx.imageSmoothingEnabled = false;
+  mx.drawImage(from, 0, 0, W, H);
+  const clamped = Math.max(0, Math.min(1, f));
+  if (clamped > 0) {
+    const wLow = Math.round(288 * clamped);
+    const wPx = wLow * scale;
+    const srcW = Math.round((wLow / 288) * to.width);
+    if (wPx > 0 && srcW > 0) {
+      mx.drawImage(to, 0, 0, srcW, to.height, 0, 0, wPx, H);
+    }
+    if (clamped < 1) {
+      mx.fillStyle = C.cream;
+      mx.fillRect(wPx, 0, 2 * scale, H);
+    }
+  }
+}
+
+/**
+ * Bottom -> up side panel wipe with orange & yellow wet-paint drips
+ *
+ */
+export function wipeSideStep(
+  dst: HTMLCanvasElement,
+  from: HTMLCanvasElement,
+  to: HTMLCanvasElement,
+  f: number
+): void {
+  const sx = dst.getContext("2d")!;
+  const W = dst.width;
+  const H = dst.height;
+  const scaleX = Math.max(1, Math.round(W / 100));
+  const scaleY = Math.max(1, Math.round(H / 202));
+  sx.imageSmoothingEnabled = false;
+  sx.drawImage(from, 0, 0, W, H);
+  const clamped = Math.max(0, Math.min(1, f));
+  if (clamped > 0) {
+    const hgtLow = Math.round(202 * clamped);
+    const y0Low = 202 - hgtLow;
+    const hgtPx = hgtLow * scaleY;
+    const y0Px = y0Low * scaleY;
+    const srcY = Math.round((y0Low / 202) * to.height);
+    const srcH = to.height - srcY;
+    if (hgtPx > 0 && srcH > 0) {
+      sx.drawImage(to, 0, srcY, to.width, srcH, 0, y0Px, W, hgtPx);
+    }
+    if (clamped < 1) {
+      for (let i = 0; i < 100; i++) {
+        const dr = (i * 7) % 5 === 0 ? 3 + (i % 4) : 1;
+        sx.fillStyle = i % 3 ? C.dorange : C.yellow;
+        sx.fillRect(i * scaleX, (y0Low - dr) * scaleY, scaleX, dr * scaleY);
+      }
+    }
+  }
+}
+
+/**
+ * Diagonal 4x4 Bayer pixel-dissolve between two skin canvases with #FFF1E8 cream and #FFEC27 yellow leading edge
+ *
+ */
+export function dissolve(
+  dst: HTMLCanvasElement,
+  from: HTMLCanvasElement,
+  to: HTMLCanvasElement,
+  f: number,
+  blk = 4
+): void {
+  const x = dst.getContext("2d")!;
+  const w = dst.width;
+  const h = dst.height;
+  const nw = Math.ceil(w / blk);
+  const nh = Math.ceil(h / blk);
+  x.imageSmoothingEnabled = false;
+  x.drawImage(from, 0, 0, w, h);
+  for (let bj = 0; bj < nh; bj++) {
+    for (let bi = 0; bi < nw; bi++) {
+      const pos = (bi / nw) * 0.75 + (1 - bj / nh) * 0.25;
+      const th = pos + (BAYER_4X4[(bj & 3) * 4 + (bi & 3)] / 16 - 0.5) * 0.16;
+      const i = bi * blk;
+      const j = bj * blk;
+      if (th < f) {
+        const sx = (i / w) * to.width;
+        const sy = (j / h) * to.height;
+        const sw = (blk / w) * to.width;
+        const sh = (blk / h) * to.height;
+        x.drawImage(to, sx, sy, sw, sh, i, j, blk, blk);
+      } else if (th < f + 0.025) {
+        x.fillStyle = C.cream;
+        x.fillRect(i, j, blk, blk);
+      } else if (th < f + 0.05) {
+        x.fillStyle = C.yellow;
+        x.fillRect(i, j, blk, blk);
+      }
+    }
+  }
+}
