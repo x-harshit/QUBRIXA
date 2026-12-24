@@ -292,3 +292,297 @@ export async function getHouseGames(): Promise<LibraryGameItem[]> {
       return {
         id,
         level: levelSpec.level,
+        title: spec.title,
+        by: spec.by,
+        genre: spec.genre,
+        vibe: spec.vibe,
+        card,
+        source,
+        skin: {
+          marqueeUrl: skinBundle.marqueeDataUrl,
+          sideUrl: skinBundle.sideDataUrl,
+          attractUrl: skinBundle.attractDataUrl,
+          trimColor: skinBundle.trim,
+          bodyColor: skinBundle.body,
+        },
+        bestScore: scores[id] || 0,
+        isHouse: true,
+        houseKey: levelSpec.houseKey,
+        collectibleKey: levelSpec.collectibleKey,
+        collectibleName: levelSpec.collectibleName,
+        collectiblePlural: levelSpec.collectiblePlural,
+        collectibleIcon: levelSpec.collectibleIcon,
+        requiredCollectibles: levelSpec.required,
+        createdAt: 1700000000000 - idx * 1000,
+      };
+    })
+  );
+
+  houseGamesCache = items;
+  return items;
+}
+
+/**
+ * Loads the 6 classic arcade cartridges merged with saved IndexedDB / localStorage best scores.
+ */
+export async function loadGameLibrary(): Promise<LibraryGameItem[]> {
+  const [storedScores, house] = await Promise.all([
+    safeIdbGet<Record<string, number>>(IDB_BEST_SCORES_KEY, readLocalBestScores()),
+    getHouseGames(),
+  ]);
+
+  memoryBestScores = { ...readLocalBestScores(), ...(storedScores || {}) };
+
+  return house.map((g) => ({
+    ...g,
+    bestScore: Math.max(g.bestScore || 0, memoryBestScores[g.id] || 0),
+  }));
+}
+
+/**
+ * Updates and persists the best score for a game ID in IndexedDB and localStorage.
+ */
+export async function updateBestScore(
+  gameId: string,
+  score: number
+): Promise<number> {
+  const cleanScore = Math.max(0, Math.floor(score || 0));
+  const current = memoryBestScores[gameId] ?? readLocalBestScores()[gameId] ?? 0;
+  const best = Math.max(current, cleanScore);
+  memoryBestScores[gameId] = best;
+  writeLocalBestScores(memoryBestScores);
+  await safeIdbSet(IDB_BEST_SCORES_KEY, memoryBestScores);
+  return best;
+}
+
+export function getBestScoreSync(gameId: string): number {
+  return memoryBestScores[gameId] ?? readLocalBestScores()[gameId] ?? 0;
+}
+
+/**
+ * Persists a cartridge `engine.save.set(key, val)` slot in IndexedDB.
+ */
+export async function saveCartSlot(
+  gameId: string,
+  key: string,
+  value: number
+): Promise<void> {
+  const all = await safeIdbGet<Record<string, Record<string, number>>>(
+    IDB_CART_SAVES_KEY,
+    memoryCartSaves
+  );
+  const gameMap = { ...(all[gameId] || {}), [key]: value };
+  memoryCartSaves = { ...all, [gameId]: gameMap };
+  await safeIdbSet(IDB_CART_SAVES_KEY, memoryCartSaves);
+}
+
+export async function getCartSlots(
+  gameId: string
+): Promise<Record<string, number>> {
+  const all = await safeIdbGet<Record<string, Record<string, number>>>(
+    IDB_CART_SAVES_KEY,
+    memoryCartSaves
+  );
+  memoryCartSaves = all || {};
+  return memoryCartSaves[gameId] || {};
+}
+
+function cleanCount(val: unknown): number {
+  const n = Number(val);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+}
+
+function reconcileProgression(state: ArcadeProgressionState): ArcadeProgressionState {
+  const unlockedLevels = new Set<number>([1]);
+  const completedLevels = new Set<number>();
+
+  for (const lvl of state.unlockedLevels) {
+    if (LEVEL_BY_NUM.has(lvl)) unlockedLevels.add(lvl);
+  }
+  for (const id of state.unlockedIds) {
+    const spec = LEVEL_BY_GAME_ID.get(id);
+    if (spec) unlockedLevels.add(spec.level);
+  }
+  for (const lvl of state.completedLevels) {
+    if (LEVEL_BY_NUM.has(lvl)) completedLevels.add(lvl);
+  }
+
+  for (const spec of LEVEL_SPECS) {
+    const count = state[spec.collectibleKey] || 0;
+    if (unlockedLevels.has(spec.level) && count >= spec.required) {
+      completedLevels.add(spec.level);
+      if (spec.unlocksLevel) {
+        unlockedLevels.add(spec.unlocksLevel);
+      }
+    }
+  }
+
+  const sortedUnlocked = Array.from(unlockedLevels).sort((a, b) => a - b);
+  const sortedCompleted = Array.from(completedLevels).sort((a, b) => a - b);
+  const unlockedIds = sortedUnlocked
+    .map((lvl) => LEVEL_BY_NUM.get(lvl)?.gameId)
+    .filter((id): id is string => Boolean(id));
+
+  return {
+    coins: state.coins,
+    rubies: state.rubies,
+    diamonds: state.diamonds,
+    crystals: state.crystals,
+    stars: state.stars,
+    crowns: state.crowns,
+    unlockedIds,
+    unlockedLevels: sortedUnlocked,
+    completedLevels: sortedCompleted,
+  };
+}
+
+function normalizeProgression(raw: unknown): ArcadeProgressionState {
+  const obj = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const unlockedIds = Array.isArray(obj.unlockedIds)
+    ? obj.unlockedIds.filter((x): x is string => typeof x === "string")
+    : [];
+  const unlockedLevels = Array.isArray(obj.unlockedLevels)
+    ? obj.unlockedLevels.map(Number).filter((n) => Number.isInteger(n))
+    : [];
+  const completedLevels = Array.isArray(obj.completedLevels)
+    ? obj.completedLevels.map(Number).filter((n) => Number.isInteger(n))
+    : [];
+
+  return reconcileProgression({
+    coins: cleanCount(obj.coins),
+    rubies: cleanCount(obj.rubies),
+    diamonds: cleanCount(obj.diamonds),
+    crystals: cleanCount(obj.crystals),
+    stars: cleanCount(obj.stars),
+    crowns: cleanCount(obj.crowns),
+    unlockedIds,
+    unlockedLevels,
+    completedLevels,
+  });
+}
+
+function cloneProgression(state: ArcadeProgressionState): ArcadeProgressionState {
+  return {
+    ...state,
+    unlockedIds: [...state.unlockedIds],
+    unlockedLevels: [...state.unlockedLevels],
+    completedLevels: [...state.completedLevels],
+  };
+}
+
+function readLocalProgression(): ArcadeProgressionState {
+  try {
+    if (typeof localStorage !== "undefined") {
+      const raw = localStorage.getItem(LS_PROGRESSION_KEY);
+      if (raw) {
+        return normalizeProgression(JSON.parse(raw));
+      }
+    }
+  } catch {
+    // ignore corrupted JSON
+  }
+  return normalizeProgression(null);
+}
+
+function writeLocalProgression(state: ArcadeProgressionState): void {
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(LS_PROGRESSION_KEY, JSON.stringify(state));
+    }
+  } catch {
+    // ignore storage quota / private mode
+  }
+}
+
+export function getArcadeProgressionSync(): ArcadeProgressionState {
+  if (!memoryProgression) {
+    memoryProgression = readLocalProgression();
+  }
+  return cloneProgression(memoryProgression);
+}
+
+export async function loadArcadeProgression(): Promise<ArcadeProgressionState> {
+  const local = readLocalProgression();
+  const idbVal = await safeIdbGet<ArcadeProgressionState | null>(
+    IDB_PROGRESSION_KEY,
+    null
+  );
+  const remote = idbVal ? normalizeProgression(idbVal) : local;
+
+  const merged = reconcileProgression({
+    coins: Math.max(local.coins, remote.coins),
+    rubies: Math.max(local.rubies, remote.rubies),
+    diamonds: Math.max(local.diamonds, remote.diamonds),
+    crystals: Math.max(local.crystals, remote.crystals),
+    stars: Math.max(local.stars, remote.stars),
+    crowns: Math.max(local.crowns, remote.crowns),
+    unlockedIds: [...local.unlockedIds, ...remote.unlockedIds],
+    unlockedLevels: [...local.unlockedLevels, ...remote.unlockedLevels],
+    completedLevels: [...local.completedLevels, ...remote.completedLevels],
+  });
+
+  memoryProgression = merged;
+  writeLocalProgression(merged);
+  return cloneProgression(merged);
+}
+
+/**
+ * Records a physical collectible pickup inside an unlocked level, automatically
+ * completing the level and unlocking the next level once its requirement is met.
+ */
+export async function recordCollectiblePickup(
+  gameId: string,
+  amount = 1
+): Promise<CollectPickupResult> {
+  const cur = getArcadeProgressionSync();
+  const spec = LEVEL_BY_GAME_ID.get(gameId);
+  const add = Math.max(0, Math.min(5, Math.floor(Number(amount) || 0)));
+
+  if (!spec || add <= 0 || !cur.unlockedIds.includes(spec.gameId)) {
+    return {
+      state: cur,
+      added: 0,
+      newlyCompletedLevel: null,
+      newlyUnlockedLevel: null,
+      isFinalVictory: false,
+    };
+  }
+
+  const wasCompleted = cur.completedLevels.includes(spec.level);
+  const nextUnlockSpec = spec.unlocksLevel
+    ? LEVEL_BY_NUM.get(spec.unlocksLevel) || null
+    : null;
+  const nextWasUnlocked = nextUnlockSpec
+    ? cur.unlockedIds.includes(nextUnlockSpec.gameId)
+    : false;
+
+  const updated = reconcileProgression({
+    ...cur,
+    [spec.collectibleKey]: cur[spec.collectibleKey] + add,
+  });
+
+  memoryProgression = updated;
+  writeLocalProgression(updated);
+  await safeIdbSet(IDB_PROGRESSION_KEY, updated);
+
+  const nowCompleted = updated.completedLevels.includes(spec.level);
+  const newlyCompletedLevel = !wasCompleted && nowCompleted ? spec : null;
+  const newlyUnlockedLevel =
+    nextUnlockSpec && !nextWasUnlocked && updated.unlockedIds.includes(nextUnlockSpec.gameId)
+      ? nextUnlockSpec
+      : null;
+  const isFinalVictory = Boolean(newlyCompletedLevel && spec.level === 6);
+
+  return {
+    state: cloneProgression(updated),
+    added: add,
+    newlyCompletedLevel,
+    newlyUnlockedLevel,
+    isFinalVictory,
+  };
+}
+
+export function resetArcadeProgressionForTest(): void {
+  memoryProgression = null;
+  memoryBestScores = {};
+}
