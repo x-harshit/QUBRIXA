@@ -109,3 +109,114 @@ export const GENRE_PRESETS: Record<GenreName, GenrePreset> = {
         behaviour: "patrol intersections and chase when close",
       },
       {
+        description: "ambusher phantoms",
+        behaviour: "cut ahead of your corridor path to pincer you",
+      },
+    ],
+    defaultCollectible: "glow dots",
+    defaultTwist: "power pellet",
+    defaultMechanics: ["warp-tunnel power pellets", "B: wing-flutter phase dash"],
+    defaultWinLose: "collect all glow dots; power pellet lets you tag ghosts",
+    defaultArt: {
+      scene: "moonlit night sky, neon hedge arches, glowing floor grid",
+      hero_pose: "wings spread, dashing around a corner",
+    },
+    defaultVibe: "mint",
+  },
+  breakout: {
+    genre: "breakout",
+    defaultTitle: "BRICK BAKERY",
+    defaultTagline: "smash the stack, catch the crumbs",
+    defaultHero: {
+      description: "a bouncy frosted cupcake with a bright cherry on top",
+      short: "cupcake",
+    },
+    defaultEnemy: {
+      description: "stubborn candy bricks",
+      behaviour: "layered candy walls that drop coins when smashed",
+    },
+    defaultEnemies: [
+      {
+        description: "stubborn candy bricks",
+        behaviour: "layered candy walls that drop coins when smashed",
+      },
+      {
+        description: "armored frosting bricks",
+        behaviour: "silver top-row blocks that require 2 hits to crack",
+      },
+    ],
+    defaultCollectible: "coins from bricks",
+    defaultTwist: "multiball",
+    defaultMechanics: ["multiball + wide paddle", "B: cherry power-smash pierce"],
+    defaultWinLose: "3 balls to clear the wall; score per brick and coin",
+    defaultArt: {
+      scene: "pastel bakery sky, tiered cake silhouettes, falling sprinkles",
+      hero_pose: "ricocheting upward in a burst of sprinkles",
+    },
+    defaultVibe: "candy",
+  },
+  platformer: {
+    genre: "platformer",
+    defaultTitle: "SLIME HOP",
+    defaultTagline: "hop high before the lava rises",
+    defaultHero: {
+      description: "a cheerful bouncy green slime with big glossy eyes and crown",
+      short: "slime",
+    },
+    defaultEnemy: {
+      description: "patrolling horned beetles",
+      behaviour: "march back and forth across ledges",
+    },
+    defaultEnemies: [
+      {
+        description: "patrolling horned beetles",
+        behaviour: "march back and forth across ledges",
+      },
+      {
+        description: "bubbling temple lava",
+        behaviour: "surges along the floor to punish missed jumps",
+      },
+    ],
+    defaultCollectible: "gems",
+    defaultTwist: "wall jump",
+    defaultMechanics: ["temple pillar wall-jump", "B: slime shockwave stomp"],
+    defaultWinLose: "climb to the top flag and grab gems before lava catches you",
+    defaultArt: {
+      scene: "twilight temple sky, mossy stone pillars, bubbling lava glow",
+      hero_pose: "mid-hop between stone platforms",
+    },
+    defaultVibe: "mint",
+  },
+  dodger: {
+    genre: "dodger",
+    defaultTitle: "METEOR DODGE",
+    defaultTagline: "weave through the falling sky",
+    defaultHero: {
+      description: "a tiny golden arcade coin character in red sneakers",
+      short: "pip",
+    },
+    defaultEnemy: {
+      description: "falling flaming meteors",
+      behaviour: "rain down from above at increasing speed",
+    },
+    defaultEnemies: [
+      {
+        description: "falling flaming meteors",
+        behaviour: "rain down from above at increasing speed",
+      },
+      {
+        description: "diagonal seeker orbs",
+        behaviour: "drift toward your lane and telegraph giant crushers",
+      },
+    ],
+    defaultCollectible: "shields",
+    defaultTwist: "dash",
+    defaultMechanics: ["near-miss graze bonus", "B: sneaker phase-dash"],
+    defaultWinLose: "3 hits and you're squashed; survive for high score",
+    defaultArt: {
+      scene: "fiery volcano sky, jagged canyon ridges, glowing ash embers",
+      hero_pose: "sidestepping a giant falling boulder",
+    },
+    defaultVibe: "sunset",
+  },
+};

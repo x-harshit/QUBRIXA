@@ -145,3 +145,151 @@ export function deriveShortHero(rawHero: string, defaultShort = "fox", maxLen = 
     return fitted;
   }
 
+  return truncateStr(heroWords[0].toLowerCase(), maxLen) || defaultShort;
+}
+
+/**
+ * Truncate all string fields in a raw card to their schema limits before validation,
+ * and report whether any field exceeded maxLength prior to truncation.
+ */
+export function sanitizeAndTruncateRawCard(
+  raw: any,
+  answers: CreateAnswers
+): { truncated: RawGameDesignCard; hadOverflow: boolean } {
+  let hadOverflow = false;
+  const trunc = (val: unknown, max: number, fallback = ""): string => {
+    const str = typeof val === "string" && val.trim() ? val.trim() : fallback;
+    if (str.length > max) hadOverflow = true;
+    return truncateStr(str, max);
+  };
+
+  const genre: GenreName = GENRE_LIST.includes(raw?.genre) ? raw.genre : answers.genre;
+  const vibe: VibeName = VIBE_LIST.includes(raw?.vibe) ? raw.vibe : answers.vibe;
+  const preset = GENRE_PRESETS[genre] || GENRE_PRESETS.runner;
+
+  const rawEnemies = Array.isArray(raw?.enemies) && raw.enemies.length > 0
+    ? raw.enemies.slice(0, 2)
+    : preset.defaultEnemies || [preset.defaultEnemy];
+
+  const enemies = rawEnemies.map((e: any, idx: number) => {
+    const fallbackEnemy = preset.defaultEnemies?.[idx] || preset.defaultEnemy;
+    return {
+      description: trunc(e?.description, 60, fallbackEnemy.description),
+      behaviour: trunc(e?.behaviour, 80, fallbackEnemy.behaviour),
+    };
+  });
+
+  const rawMechanics = Array.isArray(raw?.mechanics)
+    ? raw.mechanics.slice(0, 2).map((m: any) => trunc(m, 48, preset.defaultTwist)).filter(Boolean)
+    : preset.defaultMechanics || [preset.defaultTwist];
+
+  const safetyOk = typeof raw?.safety?.ok === "boolean" ? raw.safety.ok : true;
+  const safety: RawGameDesignCard["safety"] = { ok: safetyOk };
+  if (!safetyOk) {
+    safety.field = raw?.safety?.field === "name" ? "name" : "hero";
+    safety.nudge = trunc(
+      raw?.safety?.nudge,
+      80,
+      "ooh, let's keep it arcade-friendly. try another hero?"
+    );
+  } else if (raw?.safety?.field === "name" || raw?.safety?.field === "hero") {
+    safety.field = raw.safety.field;
+    if (raw?.safety?.nudge) safety.nudge = trunc(raw.safety.nudge, 80);
+  }
+
+  const rawTitle = stripTrailingStopwords(
+    trunc(raw?.title, 18, deriveTitleFromHero(answers.hero, preset.defaultTitle)).toUpperCase()
+  );
+  const cleanedRawShort =
+    typeof raw?.hero?.short === "string"
+      ? raw.hero.short.trim().replace(/^(a|an|the|my|your|our)\s+/i, "")
+      : "";
+  const rawShortHero = stripTrailingStopwords(
+    trunc(cleanedRawShort, 14, deriveShortHero(answers.hero, preset.defaultHero.short, 14)).toLowerCase()
+  );
+
+  const truncated: RawGameDesignCard = {
+    title: rawTitle || preset.defaultTitle,
+    tagline: trunc(raw?.tagline, 40, preset.defaultTagline).toLowerCase(),
+    player_name: trunc(raw?.player_name || answers.name || "player 1", 12, "player 1"),
+    genre,
+    vibe,
+    hero: {
+      description: trunc(raw?.hero?.description, 120, preset.defaultHero.description),
+      short: rawShortHero || preset.defaultHero.short,
+    },
+    enemies,
+    collectible: trunc(raw?.collectible, 20, preset.defaultCollectible),
+    mechanics: rawMechanics.length > 0 ? rawMechanics : preset.defaultMechanics || [preset.defaultTwist],
+    win_lose: trunc(raw?.win_lose, 80, preset.defaultWinLose),
+    art: {
+      scene: trunc(raw?.art?.scene, 80, preset.defaultArt.scene),
+      hero_pose: trunc(raw?.art?.hero_pose, 60, preset.defaultArt.hero_pose),
+    },
+    safety,
+  };
+
+  return { truncated, hadOverflow };
+}
+
+export function enrichCard(raw: RawGameDesignCard, seed?: number): GameDesignCard {
+  const vibeDef = VIBES[raw.vibe] || VIBES.sunset;
+  const actualSeed = seed ?? (Math.floor(Math.random() * 90000) + 10000);
+  const id = `c_${Math.random().toString(36).slice(2, 6)}`;
+  return {
+    ...raw,
+    palette: { ...vibeDef.palette },
+    engine_palette: { ...vibeDef.engine_palette },
+    id,
+    seed: actualSeed,
+    created_at: new Date().toISOString(),
+  };
+}
+
+export function buildPresetCard(answers: CreateAnswers): GameDesignCard {
+  const genre = GENRE_LIST.includes(answers.genre) ? answers.genre : "runner";
+  const vibe = VIBE_LIST.includes(answers.vibe) ? answers.vibe : "sunset";
+  const preset = GENRE_PRESETS[genre];
+  const cleanHero = (answers.hero || "").trim();
+  const titleFromHero = deriveTitleFromHero(cleanHero, preset.defaultTitle);
+  const shortHero = deriveShortHero(cleanHero, preset.defaultHero.short, 14);
+
+  const customHeroPose = cleanHero
+    ? stripTrailingStopwords(truncateStr(`${cleanHero} in a heroic retro arcade action pose`, 60)) ||
+      preset.defaultArt.hero_pose
+    : preset.defaultArt.hero_pose;
+
+  const raw: RawGameDesignCard = {
+    title: titleFromHero || preset.defaultTitle,
+    tagline: preset.defaultTagline,
+    player_name: truncateStr((answers.name || "").trim() || "player 1", 12),
+    genre,
+    vibe,
+    hero: {
+      description: truncateStr(cleanHero || preset.defaultHero.description, 100),
+      short: shortHero,
+    },
+    enemies: [...(preset.defaultEnemies || [preset.defaultEnemy])],
+    collectible: preset.defaultCollectible,
+    mechanics: [...(preset.defaultMechanics || [preset.defaultTwist])],
+    win_lose: preset.defaultWinLose,
+    art: {
+      scene: preset.defaultArt.scene,
+      hero_pose: customHeroPose,
+    },
+    safety: { ok: true },
+  };
+  return enrichCard(raw);
+}
+
+export {
+  CARD_JSON_SCHEMA,
+  GENRE_LIST,
+  GENRE_PRESETS,
+  VIBES,
+  VIBE_LIST,
+  type GameDesignCard,
+  type GenreName,
+  type RawGameDesignCard,
+  type VibeName,
+};
