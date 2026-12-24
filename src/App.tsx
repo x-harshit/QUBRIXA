@@ -1432,3 +1432,482 @@ const QubrixaArcade: React.FC = () => {
               >
                 <img
                   src={RETRO_ASSETS.questAvailable}
+                  alt=""
+                  className="px-img"
+                  width={16}
+                  height={22}
+                />
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* PLAY: CRT Arcade Gameplay */}
+        <section className="state s-play">
+          <div className={`corner l${controlsIdle ? " idle" : ""}`}>
+            <button
+              type="button"
+              className="px-slot-wide"
+              onClick={handleBackToHome}
+            >
+              &larr; HOME
+            </button>
+            <button
+              type="button"
+              className="px-slot"
+              aria-label="pause and settings"
+              onClick={handleOpenSettings}
+            >
+              <img
+                src={RETRO_ASSETS.questAvailable}
+                alt=""
+                className="px-img"
+                width={16}
+                height={22}
+              />
+            </button>
+          </div>
+
+          <div className={`corner r${controlsIdle ? " idle" : ""}`}>
+            {unlockedGames.length > 1 && (
+              <div className="arrows">
+                <button
+                  type="button"
+                  className="px-slot"
+                  aria-label="previous game"
+                  onClick={() => handleSwitch(-1)}
+                >
+                  &lsaquo;
+                </button>
+                <button
+                  type="button"
+                  className="px-slot"
+                  aria-label="next game"
+                  onClick={() => handleSwitch(1)}
+                >
+                  &rsaquo;
+                </button>
+              </div>
+            )}
+            {isGameOver && (
+              <button
+                type="button"
+                className="px-btn"
+                aria-label="restart game"
+                onClick={handlePressStart}
+              >
+                START &rarr;
+              </button>
+            )}
+          </div>
+
+          {/* Mobile / Tablet Touch Controls */}
+          <div className="touch-controls">
+            <div className="touch-dpad">
+              {(
+                [
+                  { cls: "up", key: "up", label: "up", sym: "\u25B2" },
+                  { cls: "down", key: "down", label: "down", sym: "\u25BC" },
+                  { cls: "left", key: "left", label: "left", sym: "\u25C0" },
+                  { cls: "right", key: "right", label: "right", sym: "\u25B6" },
+                ] as const
+              ).map((dir) => (
+                <button
+                  key={dir.key}
+                  type="button"
+                  className={`px-slot ${dir.cls}`}
+                  aria-label={dir.label}
+                  onContextMenu={(e) => e.preventDefault()}
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    e.currentTarget.setPointerCapture?.(e.pointerId);
+                    setTouchBtn(dir.key, true);
+                  }}
+                  onPointerUp={() => setTouchBtn(dir.key, false)}
+                  onPointerCancel={() => setTouchBtn(dir.key, false)}
+                  onLostPointerCapture={() => setTouchBtn(dir.key, false)}
+                >
+                  {dir.sym}
+                </button>
+              ))}
+            </div>
+            <div className="touch-ab">
+              <button
+                type="button"
+                className="touch-sprite-btn"
+                aria-label="button b"
+                onContextMenu={(e) => e.preventDefault()}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.currentTarget.setPointerCapture?.(e.pointerId);
+                  setTouchBtn("b", true);
+                }}
+                onPointerUp={() => setTouchBtn("b", false)}
+                onPointerCancel={() => setTouchBtn("b", false)}
+                onLostPointerCapture={() => setTouchBtn("b", false)}
+              >
+                <img
+                  src={RETRO_ASSETS.gamepadB}
+                  alt="B"
+                  className="px-img"
+                  width={54}
+                  height={64}
+                />
+              </button>
+              <button
+                type="button"
+                className="touch-sprite-btn"
+                aria-label="button a"
+                onContextMenu={(e) => e.preventDefault()}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.currentTarget.setPointerCapture?.(e.pointerId);
+                  setTouchBtn("a", true);
+                }}
+                onPointerUp={() => setTouchBtn("a", false)}
+                onPointerCancel={() => setTouchBtn("a", false)}
+                onLostPointerCapture={() => setTouchBtn("a", false)}
+              >
+                <img
+                  src={RETRO_ASSETS.gamepadA}
+                  alt="A"
+                  className="px-img"
+                  width={54}
+                  height={64}
+                />
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* SWITCH: Cartridge Swap Animation */}
+        <section className="state s-switch">
+          <div className="host">
+            <div className="px-dialogue-box" aria-live="polite">
+              <div className="px-dialogue-tab">NEXT UP</div>
+              <div className="px-dialogue-body">
+                <div className="switch-title">
+                  {(switchTargetGame?.title || "comet pop").toUpperCase()}
+                </div>
+                <div className="switch-sub">
+                  {(switchTargetGame?.card?.genre || "arcade").toUpperCase()} &middot;{" "}
+                  {(switchTargetGame?.card?.vibe || "sunset").toUpperCase()} VIBE
+                </div>
+              </div>
+            </div>
+            <div className="arrows">
+              <button
+                type="button"
+                className={`px-slot${switchDir === -1 ? " on" : ""}`}
+                aria-label="previous"
+                onClick={() => handleSwitch(-1)}
+              >
+                &larr;
+              </button>
+              <button
+                type="button"
+                className={`px-slot${switchDir === 1 ? " on" : ""}`}
+                aria-label="next"
+                onClick={() => handleSwitch(1)}
+              >
+                &rarr;
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* Retro Settings / Pause / Game Info & Controls Modal */}
+        {showSettings && (
+          <div
+            className="px-modal-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-label="arcade menu and settings"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) handleCloseSettings();
+            }}
+          >
+            <div className="px-panel px-modal">
+              <div className="px-modal-head">
+                <div className="px-modal-title-wrap">
+                  <img
+                    src={RETRO_ASSETS.invader}
+                    alt=""
+                    className="px-img"
+                    width={28}
+                    height={23}
+                  />
+                  <span>{appState === "play" ? "PAUSE / MENU" : "ARCADE MENU"}</span>
+                </div>
+                <button
+                  type="button"
+                  className="px-close-btn"
+                  aria-label="close menu"
+                  onClick={handleCloseSettings}
+                />
+              </div>
+
+              <div className="px-dialogue-box px-modal-card">
+                <div className="px-dialogue-tab">
+                  LEVEL {String(activeGame?.level || 1).padStart(2, "0")}
+                </div>
+                <div className="px-dialogue-body">
+                  <div className="px-modal-game-title">
+                    {(activeGame?.title || "FOXFIRE RUN").toUpperCase()}
+                  </div>
+                  <div className="px-modal-game-meta">
+                    <span>
+                      {(activeGame?.card?.genre || "runner").toUpperCase()} &middot;{" "}
+                      {(activeGame?.card?.vibe || "sunset").toUpperCase()}
+                    </span>
+                    <span className="hearts-row">
+                      {activeHearts.map((hs, idx) => (
+                        <img
+                          key={idx}
+                          src={
+                            hs === "full"
+                              ? RETRO_ASSETS.heartFull
+                              : hs === "half"
+                              ? RETRO_ASSETS.heartHalf
+                              : RETRO_ASSETS.heartEmpty
+                          }
+                          alt=""
+                          className="px-img"
+                          width={18}
+                          height={16}
+                        />
+                      ))}
+                      <span>BEST {(activeGame?.bestScore || 0).toLocaleString()}</span>
+                    </span>
+                  </div>
+                  <div className="px-modal-tagline">
+                    {activeGame
+                      ? `${activeGame.collectiblePlural.toUpperCase()}: ${activeCount}/${activeTarget} · ${
+                          activeGame.card?.tagline || ""
+                        }`
+                      : "retro pixel-art arcade cabinet"}
+                  </div>
+                </div>
+              </div>
+
+              {allLevelsCleared && (
+                <div className="px-victory-banner">
+                  <img
+                    src={RETRO_ASSETS.collectibleCrown}
+                    alt=""
+                    className="px-img"
+                    width={28}
+                    height={28}
+                  />
+                  <span>
+                    ARCADE MASTERED! ALL 6 LEVELS &amp; FINAL OBJECTIVE COMPLETE!
+                  </span>
+                </div>
+              )}
+
+              <div className="px-controls-grid">
+                <div className="px-controls-label">
+                  LEVEL PROGRESSION &middot; {progression.unlockedLevels.length}/6 UNLOCKED &middot;{" "}
+                  {progression.completedLevels.length}/6 CLEARED
+                </div>
+                <div className="px-vault-list">
+                  {library.map((item, idx) => {
+                    const unlocked = isGameUnlocked(item);
+                    const completed = progression.completedLevels.includes(item.level);
+                    const count = getCollectibleCount(
+                      progression,
+                      item.collectibleKey
+                    );
+                    const pct = Math.min(
+                      100,
+                      Math.round((count / item.requiredCollectibles) * 100)
+                    );
+                    const isCurrent = idx === activeGameIdx;
+                    const reqPrev =
+                      item.level > 1 ? getLevelSpec(item.level - 1) : undefined;
+                    return (
+                      <div
+                        key={item.id}
+                        className={`px-vault-row${unlocked ? "" : " locked"}${
+                          completed ? " completed" : ""
+                        }`}
+                      >
+                        <img
+                          src={item.collectibleIcon}
+                          alt={item.collectibleName}
+                          className="px-img px-vault-icon"
+                          width={28}
+                          height={28}
+                        />
+                        <div className="px-vault-info">
+                          <span className="px-vault-title">
+                            LVL {item.level} &middot; {item.title.toUpperCase()}
+                            {completed ? " ★" : ""}
+                          </span>
+                          <span className="px-vault-sub">
+                            {count}/{item.requiredCollectibles}{" "}
+                            {item.collectiblePlural.toUpperCase()}
+                            {!unlocked && reqPrev
+                              ? ` · NEED ${reqPrev.required} ${reqPrev.collectiblePlural.toUpperCase()} IN LVL ${reqPrev.level}`
+                              : item.level === 6
+                              ? completed
+                                ? " · VICTORY!"
+                                : " · FINAL GOAL"
+                              : completed
+                              ? " · CLEARED"
+                              : ` · UNLOCKS LVL ${item.level + 1}`}
+                          </span>
+                          <div className="px-step-bar vault" aria-hidden="true">
+                            <div
+                              className={`px-step-bar-fill${completed ? " done" : ""}`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
+                        {unlocked ? (
+                          <button
+                            type="button"
+                            className={`px-slot-wide px-vault-btn${isCurrent ? " on" : ""}`}
+                            onClick={() => {
+                              setActiveGameIdx(idx);
+                              handleLaunchFromHome(idx);
+                            }}
+                          >
+                            {isCurrent && appState === "play"
+                              ? "ACTIVE"
+                              : "PLAY"}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="px-slot-wide px-vault-btn"
+                            onClick={() => {
+                              humController.playChime("select");
+                              setActiveGameIdx(idx);
+                              handleCloseSettings();
+                            }}
+                          >
+                            LOCKED
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="px-controls-grid">
+                <div className="px-controls-label">CONTROLS</div>
+                <div className="px-controls-row">
+                  <span className="px-key-group">
+                    <img src={RETRO_ASSETS.keyW} alt="W" className="px-img" width={26} height={32} />
+                    <img src={RETRO_ASSETS.keyA} alt="A" className="px-img" width={26} height={32} />
+                    <img src={RETRO_ASSETS.keyS} alt="S" className="px-img" width={26} height={32} />
+                    <img src={RETRO_ASSETS.keyD} alt="D" className="px-img" width={26} height={32} />
+                    <span>MOVE</span>
+                  </span>
+                  <span className="px-key-group">
+                    <img src={RETRO_ASSETS.keySpace} alt="SPACE" className="px-img" width={78} height={26} />
+                    <img src={RETRO_ASSETS.gamepadA} alt="A" className="px-img" width={22} height={26} />
+                    <span>ACTION</span>
+                  </span>
+                  <span className="px-key-group">
+                    <img src={RETRO_ASSETS.gamepadB} alt="B" className="px-img" width={22} height={26} />
+                    <span>SPECIAL</span>
+                  </span>
+                  <span className="px-key-group">
+                    <img src={RETRO_ASSETS.keyEsc} alt="ESC" className="px-img" width={42} height={26} />
+                    <span>EXIT</span>
+                  </span>
+                </div>
+              </div>
+
+              <div className="px-settings-list">
+                <button
+                  type="button"
+                  className="px-setting-row"
+                  aria-pressed={!muted}
+                  onClick={handleToggleMute}
+                >
+                  <span>ARCADE AUDIO &amp; CRT HUM</span>
+                  <img
+                    src={muted ? RETRO_ASSETS.toggleOff : RETRO_ASSETS.toggleOn}
+                    alt={muted ? "OFF" : "ON"}
+                    className="px-img"
+                    width={48}
+                    height={28}
+                  />
+                </button>
+
+                <button
+                  type="button"
+                  className="px-setting-row"
+                  aria-pressed={parallaxEnabled}
+                  onClick={handleToggleParallax}
+                >
+                  <span>CURSOR CAMERA PARALLAX</span>
+                  <img
+                    src={parallaxEnabled ? RETRO_ASSETS.checkboxOn : RETRO_ASSETS.checkboxOff}
+                    alt={parallaxEnabled ? "ON" : "OFF"}
+                    className="px-img"
+                    width={26}
+                    height={28}
+                  />
+                </button>
+
+                <button
+                  type="button"
+                  className="px-setting-row"
+                  aria-pressed={paletteSnapEnabled}
+                  onClick={handleTogglePaletteSnap}
+                >
+                  <span>CRT PALETTE QUANTIZE</span>
+                  <img
+                    src={paletteSnapEnabled ? RETRO_ASSETS.checkboxOn : RETRO_ASSETS.checkboxOff}
+                    alt={paletteSnapEnabled ? "ON" : "OFF"}
+                    className="px-img"
+                    width={26}
+                    height={28}
+                  />
+                </button>
+              </div>
+
+              <div className="px-modal-foot">
+                {appState === "play" && (
+                  <button
+                    type="button"
+                    className="px-slot-wide"
+                    onClick={handleBackToHome}
+                  >
+                    &larr; HOME
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="px-btn"
+                  onClick={handleCloseSettings}
+                >
+                  {appState === "play" ? "RESUME" : "CLOSE"}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+        {/* STORY MODE: Separate 6-Chapter Pixel-Art Action Adventure */}
+        {appState === "story" && (
+          <StoryMode
+            onBackToMainMenu={handleBackToHome}
+            onSwitchToArcade={() => {
+              humController.playChime("select");
+              handleBackToHome();
+            }}
+            muted={muted}
+            onToggleMute={handleToggleMute}
+          />
+        )}
+      </div>
+    </>
+  );
+};
+
+export default App;
