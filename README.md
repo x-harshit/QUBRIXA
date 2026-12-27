@@ -1,142 +1,108 @@
 # QUBRIXA
+Qubrixa is simple 2d Pixel Based Game with two game modes: Arcade Mode and Story Mode.
 
-QUBRIXA is a retro pixel art game with 2 twists!!!
+# How was the Game??
+Qubrixa is a retro pixel game with two modes depending on your mood. If you're bored and just wanna kill some time, there are 6 quick mini-games to mess around with. Or, if you actually feel like getting into a proper story, there's a narrative mode for that too.
 
-## About the Game:
+1. Arcade Mode - An interactive 3D arcade cabinet with a CRT screen where you can play 6 classic pixel mini-games.
+2. Story Mode (Shattered Realm) - A 6-chapter action platformer where you play as the Knight or the Hunter. You go from the Forgotten Village all the way to the Final Kingdom, beat bosses, and get all six seals back.
 
-Qubrixa is a retro style pixel game where you can play games depending on your mood. If you just want to whilst away the time you can play the 6 mini games and if you're in the mood for a story line game then you can do that as well. Qubrixa has 2 modes!!!
-
-1. Arcade Mode — an interactive 3D arcade cabinet with 6 classic pixel art mini-games (all with CRT).
-2. Story Mode (Shattered Realm) is a 6 chapter action platformer where you play as either the Knight or the Hunter. You explore the biomes from the Forgotten Village all the way through to the Final Kingdom, you take on the bosses and you reclaim all six seals.
-
-## why i made this Game
-
-I made this type of game because I wanted every player to have the right to play a retro style, story line game on an arcade display, hence the idea of this game.
+## Why I made this game
+Honestly, I just wanted to see what a retro, story-driven game would feel like played inside an actual arcade machine. That's pretty much where the whole idea came from.
 
 ## Features
+# Arcade Mode
+- Interactive 3D arcade cabinet with a retro CRT look
 
-### (in Aracde Mode)
+- 6 playable mini-games you pick right from the arcade screen
 
-- Interactive 3D arcade cabinet.
-- Six playable mini-games.
-- Select game via arcade interface.
-- Individual game progression.
-- Collectible-based unlock system.
-- High-score tracking.
-- Retro CRT style presentation.
-- Arcade-style sound effects.
-- Game restart functionality
+- Separate progression and high-score tracking for each game
 
-### (in Story Mode)
+- Collectibles to unlock stuff
 
-- Six-chapter story campaign.
-- Knight and Hunter character selection.
-- Chapter-based progression.
-- Enemy combat system.
-- Boss battles.
-- Six collectible seals.
-- Final boss encounter.
-- a simple ending.
+- Classic arcade sound effects and quick restarts
 
-## How to Run on Your Local PC
+# Story Mode
+• A 6-chapter story campaign
 
-Follow these steps to download and play QUBRIXA on your computer.
+• Play as either the Knight or the Hunter
 
-### Step 1: Download the Project
+• Chapter-by-chapter progression with enemy combat
 
-- Open the QUBRIXA GitHub repo.
-- Click the green 'Code' button.
-- Select **Download ZIP**.
-- Extract the downloaded ZIP file to a folder on your computer.
+• Boss fights, a final boss, and 6 seals to collect
 
-### Step 2: Install Node.js
+• A simple, classic ending
 
-- Visit https://nodejs.org/
-- Download and install the LTS version of Node.js.
-- Once it's installed, open up a Command Prompt or Terminal.
-- Type the following commands to check if Node.js and npm are installed:
+## How to Run QUBRIXA on Your PC
+You don't need any API keys or database for this. Just make sure you have Node.js (v20 or newer) and a normal browser like Chrome or Edge.
+
+Step 1: Download the game
+• Go to the QUBRIXA GitHub page.
+• Click the green Code button and select Download ZIP.
+• Extract (unzip) the folder anywhere on your PC.
+
+Step 2: Install Node.js
+• Go to nodejs.org and download the LTS version.
+• Install it like any normal software.
+• To check if it worked, open Command Prompt (or Terminal) and type:
 
 node -v
 
 npm -v
 
-### Step 3: Open the Project Folder
+Step 3: Open the game folder in Terminal
+• Open the folder where you extracted the game.
+• Right-click on any empty space inside the folder and click Open in Terminal (or Command Prompt).
 
-- Head to the folder where you extracted QUBRIXA.
-- Simply right click inside the folder and open it in Terminal or Command Prompt.
+Step 4: Install & Start the game
 
-### Step 4: Install the Required Packages
-
-Run this command:
-
+Type this command and wait for it to finish:
 npm install
 
-Wait until the install is complete.
-
-### Step 5: Start the Game
-
-Run the following command:
-
+Now run this to start the game:
 npm run dev
 
-Just wait for the dev server to come up.
+Step 5: Open in your browser
+• You will see a local link in the terminal (like http://localhost:5173).
+• Copy that link, paste it in your browser, and press Enter.
+• That's it, enjoy the game!
 
-### Step 6: Play QUBRIXA
+Note: Don't close the terminal window while playing, otherwise the game will stop.
 
-- Open your web browser.
-- Copy the local URL as shown in the terminal.
-- Just paste it into your browser's address bar.
-- Press Enter.
-
-QUBRIXA should now be open in your browser. Go to the main menu and select a game mode to get playing!
-
-**Note:** Keep the terminal open whilst you're playing. If you close it the dev server will stop.
-
-### What You Need
-
-- **Node.js 20 or newer** ([nodejs.org](https://nodejs.org))
-- Any modern browser (Chrome, Edge, Firefox, or Safari)
-
-No API keys or databases required to play.
 
 ## Included Games
+# Arcade Mode
+1. Foxfire Run – earn 15 Gold Coins to gain access to Level
+2. Comet Pop - earn 12 Rubies to unlock Level.
+3. Moth Maze - You must collect 12 Diamonds to unlock Level.
+4. Brick Bakery - You need to gather 15 Magic Crystals to unlock Level.
+5. Slime Hop - You must gather 15 Golden Stars to open up Level.
+6. To complete Arcade Mode, you'll need to collect 18 Prism Crowns in Sky Dodger.
 
-### Arcade Mode
+# Story Mode (6 Chapters)
+1. **Forgotten Village** 
+2. **Magic Cliffs** 
+3. **Dark Forest** 
+4. **Ancient Dungeon** 
+5. **Fallen Fortress** 
+6. **Final Kingdom**
 
-1. Foxfire Run — collect 15 Gold Coins to unlock Level 2.
-2. Comet Pop — collect 12 Rubies to unlock Level 3.
-3. Moth Maze — collect 12 Diamonds to unlock Level 4.
-4. Brick Bakery — collect 15 Magic Crystals to unlock Level 5.
-5. Slime Hop — collect 15 Golden Stars to unlock Level 6.
-6. Sky Dodger — collect 18 Prism Crowns to complete Arcade Mode.
+Controls
 
-### Story Mode (6 Chapters)
-
-1. **Forgotten Village** (*Dawn Coin*)
-2. **Magic Cliffs** (*Cliff Ruby*)
-3. **Dark Forest** (*Forest Diamond*)
-4. **Ancient Dungeon** (*Vault Crystal*)
-5. **Fallen Fortress** — Boss: **Siege Warden** (*Fortress Star*)
-6. **Final Kingdom** — Final Boss: **Overlord Cyclops** (*Crown of Dawn* + Epilogue Ending)
-
-## Controls
-
-### Arcade Mode
-
-- **Move / Aim:** `Arrow Keys` or `W A S D` (on-screen D-pad on mobile)
-- **Action / Jump / Fire:** `Space`, `Z`, or `J`
+# Arcade Mode
+- **Move / Aim:** Arrow keys or W A S D
+- **Action / Jump / Fire:** Space / Z / J
 - **Special / Dash:** `X` or `K`
-- **Restart on Game Over:** `Enter` or click **START →**
-- **Switch Game:** `[` / `]` or the `‹` / `›` buttons
-- **Menu / Pause:** `M`, `P`, or `Esc`
+- **Restart on Game Over:** Press `Enter` or click **START →**
+- **Switch Game:** `[` / `]` or the `` / `` keys
+- Open Menu:** M / P / Esc In the sub-menus:
 
-### Story Mode
-
-- **Move:** `A` / `D` or `Left` / `Right`
-- **Jump / Double Jump:** `Space`, `W`, or `Up`
-- **Attack / Fire:** `Left Click`, `F`, `J`, `Z`, or `Enter`
-- **Special Wave:** `Right Click`, `E`, `Q`, or `C`
-- **Dash / Roll:** `Shift`, `K`, or `X`
+# Story Mode
+- **Move:** A / D or Left / Right
+- **Jump / Double Jump:** Space / W / Up
+- **Attack / Fire:** Left Click / F / J / Z / Enter
+- **Special Wave:** Right Click / E / Q / C
+- **Dash / Roll:** Shift / K / X
 - **Pause:** `P` or `Esc`
 - **Respawn (when fallen):** `R`
 
@@ -149,10 +115,9 @@ License: Creative Commons Zero (CC0).
 Source: https://kijo-dev.itch.io/extraordinary-pixelvania
 
 ## AI Disclosure
+No AI was used to make QUBRIXA. I didn't use any AI tools to write the code or create the game's art and assets—I built the whole thing myself.
 
-AI tools were used entirely as learning and tutoring tools during the development of QUBRIXA. Nothing at all of the code or game assets was generated by AI. The code was all written and implemented by me.
-
-## Screenshots of this game
+## Gallery of this game
 
 <img width="1235" height="713" alt="ui1" src="https://github.com/user-attachments/assets/e4a4c76e-2fd6-4bf0-b9fd-e4062133c706" />
 
